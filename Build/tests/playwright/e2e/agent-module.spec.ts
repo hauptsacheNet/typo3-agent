@@ -67,7 +67,7 @@ test.describe('Agent Backend Module', () => {
     // The split layout defines its own module grid; if its area names do not
     // match the core's, the doc header lands in an implicit extra column
     // beside the module and the whole module scrolls sideways.
-    const docHeader = agentModule.frame.locator('.module-docheader-navigation');
+    const docHeader = agentModule.frame.locator('.module-docheader').first();
     const body = agentModule.frame.locator('.module-body');
     const headerBox = await docHeader.boundingBox();
     const bodyBox = await body.boundingBox();

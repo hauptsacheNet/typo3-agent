@@ -1,14 +1,27 @@
 /*
  * Split module: a viewport-high module whose body scrolls internally and
- * which gets an extra footer row below it. The area names must match the
- * core's module grid (TYPO3 13.4 and 14.3 both place the doc header in
- * "moduleDocHeader"); an unknown area name makes the grid add an implicit
- * column and the doc header ends up beside the module.
+ * which gets an extra footer row below it.
+ *
+ * The core places the doc header differently depending on the version:
+ *   - 13.4:          one .module-docheader in "moduleDocHeader"
+ *   - 14.3.0-14.3.5: .module-docheader-navigation and .module-docheader-buttons
+ *                    in "moduleDocHeaderNavigation" / "moduleDocHeaderButtons"
+ *   - 14.3.6+:       one .module-docheader-wrapper in "moduleDocHeader"
+ * A grid area name that is missing from the template makes the grid add an
+ * implicit column, which pushes the doc header beside the module. So the
+ * template keeps both header rows and the single-element variants are placed
+ * across them explicitly.
  */
 .module.module-layout--split {
     height: 100dvh;
-    grid-template-areas: "moduleDocHeader" "moduleBody" "moduleFooter";
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "moduleDocHeaderNavigation" "moduleDocHeaderButtons" "moduleBody" "moduleFooter";
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+
+    > .module-docheader-wrapper,
+    > .module-docheader:not(.module-docheader-navigation, .module-docheader-buttons) {
+        grid-row: moduleDocHeaderNavigation-start / moduleDocHeaderButtons-end;
+        grid-column: moduleDocHeaderNavigation;
+    }
 
     .module-body {
         min-height: 0;
