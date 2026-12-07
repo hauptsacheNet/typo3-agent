@@ -1,7 +1,14 @@
+/*
+ * Split module: a viewport-high module whose body scrolls internally and
+ * which gets an extra footer row below it. The area names must match the
+ * core's module grid (TYPO3 13.4 and 14.3 both place the doc header in
+ * "moduleDocHeader"); an unknown area name makes the grid add an implicit
+ * column and the doc header ends up beside the module.
+ */
 .module.module-layout--split {
     height: 100dvh;
-    grid-template-areas: "moduleDocHeaderNavigation" "moduleDocHeaderButtons" "moduleBody" "moduleFooter";
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "moduleDocHeader" "moduleBody" "moduleFooter";
+    grid-template-rows: auto minmax(0, 1fr) auto;
 
     .module-body {
         min-height: 0;
