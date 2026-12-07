@@ -27,6 +27,6 @@ final class PageModuleProvider
         $languageService = $GLOBALS['LANG'];
         $placeholder = sprintf($languageService->sL('LLL:EXT:agent/Resources/Private/Language/locallang.xlf:placeholder.page'), $pageTitle);
 
-        $this->promptRenderer->registerSettings($pageId, $placeholder, 'pages', $pageId);
+        $this->promptRenderer->registerSettings($pageId, $placeholder, 'pages', $pageId, (string)$pageTitle);
     }
 }

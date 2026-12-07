@@ -198,6 +198,89 @@ hn-agent-chat, hn-agent-new-task {
 
 }
 
+/*
+ * Prompt embedded above the Page module, List module and FormEngine: a
+ * prominent card in the TYPO3 orange, collapsible via its header.
+ */
+hn-agent-new-task[embedded] {
+    --hn-agent-accent: var(--token-color-orange-base, #f28522);
+    display: block;
+    margin-bottom: var(--typo3-spacing);
+
+    .hn-agent-card {
+        color: var(--typo3-component-color);
+        background: var(--typo3-component-bg);
+        border: var(--typo3-component-border-width) solid color-mix(in srgb, var(--hn-agent-accent), var(--typo3-component-border-color) 60%);
+        border-radius: var(--typo3-component-border-radius);
+        box-shadow: var(--typo3-component-box-shadow);
+    }
+
+    .hn-agent-card__header {
+        display: flex;
+        align-items: center;
+        gap: .75rem;
+        width: 100%;
+        padding: var(--typo3-component-padding-y) var(--typo3-component-padding-x);
+        color: inherit;
+        text-align: start;
+        background: none;
+        border: 0;
+        border-radius: inherit;
+        cursor: pointer;
+    }
+
+    .hn-agent-card__header:hover {
+        background: var(--typo3-component-hover-bg);
+    }
+
+    .hn-agent-card__header:focus-visible {
+        outline: var(--typo3-outline-width, .25rem) solid color-mix(in srgb, var(--hn-agent-accent), transparent 50%);
+        outline-offset: 0;
+    }
+
+    .hn-agent-card__heading {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        flex: 1;
+    }
+
+    .hn-agent-card__title {
+        font-weight: 600;
+        font-size: 1.15em;
+    }
+
+    .hn-agent-card__context {
+        color: var(--typo3-text-color-variant);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .hn-agent-card__toggle {
+        display: inline-flex;
+        padding: .375rem;
+        border-radius: 50%;
+    }
+
+    .hn-agent-card__body {
+        padding: 0 var(--typo3-component-padding-x) var(--typo3-component-padding-y);
+    }
+
+    .hn-agent-card__body .callout {
+        margin-bottom: 0;
+    }
+
+    .task-form {
+        margin-bottom: 0;
+        border: 2px solid var(--hn-agent-accent);
+    }
+
+    .task-form:focus-within {
+        box-shadow: 0 0 0 .25rem color-mix(in srgb, var(--hn-agent-accent), transparent 75%);
+    }
+}
+
 /* Clickable choice card rendered from an ```agent-choices``` block */
 hn-agent-choice {
     display: block;

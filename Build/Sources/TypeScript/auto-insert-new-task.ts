@@ -7,9 +7,12 @@ interface AgentSettings {
   placeholder?: string;
   workspaceId?: string;
   workspaceTitle?: string;
+  contextTitle?: string;
+  collapsed?: boolean;
+  collapsedStorageKey?: string;
 }
 
-// Self-insertion for FormEngine context:
+// Self-insertion for Page module, List module and FormEngine:
 // When loaded via PageRenderer (no server-side HTML element), read TYPO3.settings.Agent
 // and create the component programmatically.
 function autoInsert(): void {
@@ -33,6 +36,14 @@ function autoInsert(): void {
   el.setAttribute('return-url', window.location.href);
   el.setAttribute('workspace-id', settings.workspaceId ?? '0');
   el.setAttribute('workspace-title', settings.workspaceTitle ?? '');
+  // Embedded above a regular module (Page, List, FormEngine): render as a
+  // prominent card that the user can collapse.
+  el.setAttribute('embedded', '');
+  el.setAttribute('context-title', settings.contextTitle ?? '');
+  el.setAttribute('collapsed-storage-key', settings.collapsedStorageKey ?? '');
+  if (settings.collapsed) {
+    el.setAttribute('collapsed', '');
+  }
 
   const target = document.querySelector('.t3js-module-body');
   if (target) {

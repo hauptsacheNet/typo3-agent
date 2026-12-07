@@ -84,6 +84,18 @@
             <trans-unit id="context.label" resname="context.label">
                 <source>Task for %s</source>
             </trans-unit>
+            <trans-unit id="newTask.card.title" resname="newTask.card.title">
+                <source>AI Agent</source>
+            </trans-unit>
+            <trans-unit id="newTask.card.context" resname="newTask.card.context">
+                <source>Works on: %s · Workspace "%s"</source>
+            </trans-unit>
+            <trans-unit id="newTask.card.collapse" resname="newTask.card.collapse">
+                <source>Hide AI agent</source>
+            </trans-unit>
+            <trans-unit id="newTask.card.expand" resname="newTask.card.expand">
+                <source>Show AI agent</source>
+            </trans-unit>
             <trans-unit id="workspace.label" resname="workspace.label">
                 <source>Workspace</source>
             </trans-unit>

@@ -5,13 +5,23 @@ declare(strict_types=1);
 namespace Hn\Agent\Renderer;
 
 use Hn\Agent\Service\AgentScratchStorage;
+use TYPO3\CMS\Backend\Configuration\BackendUserConfiguration;
 use TYPO3\CMS\Backend\Routing\UriBuilder;
 use TYPO3\CMS\Backend\Utility\BackendUtility;
 use TYPO3\CMS\Core\Page\PageRenderer;
+use TYPO3\CMS\Core\Utility\GeneralUtility;
 use TYPO3\CMS\Workspaces\Service\WorkspaceService;
 
 class PromptRenderer
 {
+    /**
+     * uc key under which the collapsed state of the embedded prompt card is
+     * stored. Written client-side via TYPO3's Persistent storage
+     * (dotted notation), read here so the card renders in the right state
+     * without a flash.
+     */
+    public const COLLAPSED_UC_KEY = 'agent.newTaskCollapsed';
+
     public function __construct(
         private readonly UriBuilder $uriBuilder,
         private readonly PageRenderer $pageRenderer,
@@ -120,11 +130,19 @@ class PromptRenderer
         );
     }
 
+    private function isPromptCollapsed(): bool
+    {
+        return (bool)GeneralUtility::makeInstance(BackendUserConfiguration::class)->get(self::COLLAPSED_UC_KEY);
+    }
+
     /**
      * Register context as inline settings and load the JS module via PageRenderer.
-     * Used by FormEngine provider where no direct HTML injection is possible.
+     * Used by the Page module, List module and FormEngine providers, which
+     * get the prompt as a prominent, collapsible card above the module body.
+     *
+     * @param string $contextTitle what the agent will work on (page or record title), shown in the card header
      */
-    public function registerSettings(int $pageId, string $placeholder, string $tableName = '', int $uid = 0): void
+    public function registerSettings(int $pageId, string $placeholder, string $tableName = '', int $uid = 0, string $contextTitle = ''): void
     {
         if ($pageId <= 0) {
             return;
@@ -143,7 +161,11 @@ class PromptRenderer
         $this->pageRenderer->addInlineSetting('Agent', 'uid', (string)$uid);
         $this->pageRenderer->addInlineSetting('Agent', 'placeholder', $placeholder);
         $this->pageRenderer->addInlineSetting('Agent', 'workspaceId', (string)$workspace['id']);
-        $this->pageRenderer->addInlineSetting('Agent', 'workspaceTitle', $workspace['title']);        $this->pageRenderer->addInlineLanguageLabelFile('EXT:agent/Resources/Private/Language/locallang.xlf');
+        $this->pageRenderer->addInlineSetting('Agent', 'workspaceTitle', $workspace['title']);
+        $this->pageRenderer->addInlineSetting('Agent', 'contextTitle', $contextTitle);
+        $this->pageRenderer->addInlineSetting('Agent', 'collapsed', $this->isPromptCollapsed());
+        $this->pageRenderer->addInlineSetting('Agent', 'collapsedStorageKey', self::COLLAPSED_UC_KEY);
+        $this->pageRenderer->addInlineLanguageLabelFile('EXT:agent/Resources/Private/Language/locallang.xlf');
         $this->pageRenderer->addCssFile('EXT:agent/Resources/Public/Css/agent-chat.css');
         $this->pageRenderer->loadJavaScriptModule('@hn/agent/auto-insert-new-task.js');
     }
