@@ -10,6 +10,8 @@ var __decorateClass = (decorators, target, key, kind) => {
 };
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { createRef, ref } from "lit/directives/ref.js";
+import { Collapse } from "bootstrap";
 import Persistent from "@typo3/backend/storage/persistent.js";
 import "@hn/agent/message-composer.js";
 function label(key, fallback, ...args) {
@@ -35,6 +37,7 @@ let NewTaskElement = class extends LitElement {
     this.collapsedStorageKey = "";
     this.submitting = false;
     this.errorMessage = "";
+    this.cardBodyRef = createRef();
   }
   // No Shadow DOM — use TYPO3 backend Bootstrap CSS
   createRenderRoot() {
@@ -74,14 +77,27 @@ let NewTaskElement = class extends LitElement {
       this.submitting = false;
     }
   }
-  async toggleCollapsed() {
+  /**
+   * Animated toggle the same way the TYPO3 core does it (module menu):
+   * Bootstrap's Collapse, with the state kept in the backend user's settings.
+   */
+  toggleCollapsed() {
+    const body = this.cardBodyRef.value;
+    if (!body || body.classList.contains("collapsing")) {
+      return;
+    }
+    const collapse = Collapse.getOrCreateInstance(body, { toggle: false });
     this.collapsed = !this.collapsed;
+    if (this.collapsed) {
+      collapse.hide();
+    } else {
+      body.addEventListener("shown.bs.collapse", () => {
+        this.querySelector("hn-agent-message-composer textarea")?.focus();
+      }, { once: true });
+      collapse.show();
+    }
     if (this.collapsedStorageKey) {
       Persistent.set(this.collapsedStorageKey, this.collapsed ? "1" : "0").catch((err) => console.warn("Could not store agent prompt state", err));
-    }
-    if (!this.collapsed) {
-      await this.updateComplete;
-      this.querySelector("hn-agent-message-composer textarea")?.focus();
     }
   }
   render() {
@@ -93,28 +109,28 @@ let NewTaskElement = class extends LitElement {
   }
   renderCard(content) {
     const toggleLabel = this.collapsed ? label("newTask.card.expand", "Show AI agent") : label("newTask.card.collapse", "Hide AI agent");
+    this.cardBodyClass ??= this.collapsed ? "collapse" : "collapse show";
     return html`
       <section class="hn-agent-card">
-        <button type="button"
-                class="hn-agent-card__header"
-                aria-expanded=${this.collapsed ? "false" : "true"}
-                aria-controls="hn-agent-card-body"
-                title=${toggleLabel}
-                @click=${this.toggleCollapsed}>
+        <div class="hn-agent-card__header" @click=${this.toggleCollapsed}>
           <typo3-backend-icon identifier="module-typo3-agent-tasks" size="medium"></typo3-backend-icon>
-          <span class="hn-agent-card__heading">
-            <span class="hn-agent-card__title">${label("newTask.card.title", "AI Agent")}</span>
-            <span class="hn-agent-card__context">${this.renderContextLine()}</span>
-          </span>
-          <span class="hn-agent-card__toggle">
-            <span class="visually-hidden">${toggleLabel}</span>
+          <div class="hn-agent-card__heading">
+            <div class="hn-agent-card__title">${label("newTask.card.title", "AI Agent")}</div>
+            <div class="hn-agent-card__context">${this.renderContextLine()}</div>
+          </div>
+          <button type="button"
+                  class="btn btn-default btn-sm hn-agent-card__toggle"
+                  aria-expanded=${this.collapsed ? "false" : "true"}
+                  aria-controls="hn-agent-card-body"
+                  title=${toggleLabel}
+                  aria-label=${toggleLabel}>
             <typo3-backend-icon
-                identifier=${this.collapsed ? "actions-chevron-down" : "actions-chevron-up"}
+                identifier=${this.collapsed ? "actions-view-list-expand" : "actions-view-list-collapse"}
                 size="small"></typo3-backend-icon>
-          </span>
-        </button>
-        <div id="hn-agent-card-body" class="hn-agent-card__body" ?hidden=${this.collapsed}>
-          ${content}
+          </button>
+        </div>
+        <div id="hn-agent-card-body" class=${this.cardBodyClass} ${ref(this.cardBodyRef)}>
+          <div class="hn-agent-card__body">${content}</div>
         </div>
       </section>
     `;
@@ -183,7 +199,7 @@ __decorateClass([
   property({ attribute: "context-title" })
 ], NewTaskElement.prototype, "contextTitle", 2);
 __decorateClass([
-  property({ type: Boolean, reflect: true })
+  property({ type: Boolean })
 ], NewTaskElement.prototype, "collapsed", 2);
 __decorateClass([
   property({ attribute: "collapsed-storage-key" })

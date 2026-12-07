@@ -219,23 +219,8 @@ hn-agent-new-task[embedded] {
         display: flex;
         align-items: center;
         gap: .75rem;
-        width: 100%;
         padding: var(--typo3-component-padding-y) var(--typo3-component-padding-x);
-        color: inherit;
-        text-align: start;
-        background: none;
-        border: 0;
-        border-radius: inherit;
         cursor: pointer;
-    }
-
-    .hn-agent-card__header:hover {
-        background: var(--typo3-component-hover-bg);
-    }
-
-    .hn-agent-card__header:focus-visible {
-        outline: var(--typo3-outline-width, .25rem) solid color-mix(in srgb, var(--hn-agent-accent), transparent 50%);
-        outline-offset: 0;
     }
 
     .hn-agent-card__heading {
@@ -255,12 +240,6 @@ hn-agent-new-task[embedded] {
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-    }
-
-    .hn-agent-card__toggle {
-        display: inline-flex;
-        padding: .375rem;
-        border-radius: 50%;
     }
 
     .hn-agent-card__body {

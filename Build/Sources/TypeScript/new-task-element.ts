@@ -1,5 +1,7 @@
 import {html, LitElement, nothing} from 'lit';
 import {customElement, property, state} from 'lit/decorators.js';
+import {createRef, ref} from 'lit/directives/ref.js';
+import {Collapse} from 'bootstrap';
 import Persistent from '@typo3/backend/storage/persistent.js';
 import type {Attachment} from '@hn/agent/attachment.js';
 import '@hn/agent/message-composer.js';
@@ -37,7 +39,7 @@ export class NewTaskElement extends LitElement {
   @property({type: Boolean}) embedded = false;
   /** What the agent works on (page or record title), shown in the card header. */
   @property({attribute: 'context-title'}) contextTitle = '';
-  @property({type: Boolean, reflect: true}) collapsed = false;
+  @property({type: Boolean}) collapsed = false;
   /** Backend user setting (uc, dotted notation) the collapsed state is stored in. */
   @property({attribute: 'collapsed-storage-key'}) collapsedStorageKey = '';
 
@@ -83,17 +85,39 @@ export class NewTaskElement extends LitElement {
     }
   }
 
-  private async toggleCollapsed(): Promise<void> {
+  private readonly cardBodyRef = createRef<HTMLDivElement>();
+
+  /**
+   * Classes of the collapsible card body, fixed at first render. Bootstrap's
+   * Collapse owns the `show`/`collapsing` classes from then on, so the
+   * template must never write this attribute again.
+   */
+  private cardBodyClass?: string;
+
+  /**
+   * Animated toggle the same way the TYPO3 core does it (module menu):
+   * Bootstrap's Collapse, with the state kept in the backend user's settings.
+   */
+  private toggleCollapsed(): void {
+    const body = this.cardBodyRef.value;
+    if (!body || body.classList.contains('collapsing')) {
+      return;
+    }
+    const collapse = Collapse.getOrCreateInstance(body, {toggle: false});
     this.collapsed = !this.collapsed;
+    if (this.collapsed) {
+      collapse.hide();
+    } else {
+      body.addEventListener('shown.bs.collapse', () => {
+        this.querySelector<HTMLTextAreaElement>('hn-agent-message-composer textarea')?.focus();
+      }, {once: true});
+      collapse.show();
+    }
     if (this.collapsedStorageKey) {
       // Fire and forget: a failed save only means the state is not
       // remembered on the next page load.
       Persistent.set(this.collapsedStorageKey, this.collapsed ? '1' : '0')
         .catch((err: unknown) => console.warn('Could not store agent prompt state', err));
-    }
-    if (!this.collapsed) {
-      await this.updateComplete;
-      this.querySelector<HTMLTextAreaElement>('hn-agent-message-composer textarea')?.focus();
     }
   }
 
@@ -111,28 +135,32 @@ export class NewTaskElement extends LitElement {
       ? label('newTask.card.expand', 'Show AI agent')
       : label('newTask.card.collapse', 'Hide AI agent');
 
+    this.cardBodyClass ??= this.collapsed ? 'collapse' : 'collapse show';
+
+    // The whole header toggles on click; the button (styled like the
+    // record list's collapse toggle) carries the state for keyboard and
+    // screen reader users, and its click bubbles up to the header.
     return html`
       <section class="hn-agent-card">
-        <button type="button"
-                class="hn-agent-card__header"
-                aria-expanded=${this.collapsed ? 'false' : 'true'}
-                aria-controls="hn-agent-card-body"
-                title=${toggleLabel}
-                @click=${this.toggleCollapsed}>
+        <div class="hn-agent-card__header" @click=${this.toggleCollapsed}>
           <typo3-backend-icon identifier="module-typo3-agent-tasks" size="medium"></typo3-backend-icon>
-          <span class="hn-agent-card__heading">
-            <span class="hn-agent-card__title">${label('newTask.card.title', 'AI Agent')}</span>
-            <span class="hn-agent-card__context">${this.renderContextLine()}</span>
-          </span>
-          <span class="hn-agent-card__toggle">
-            <span class="visually-hidden">${toggleLabel}</span>
+          <div class="hn-agent-card__heading">
+            <div class="hn-agent-card__title">${label('newTask.card.title', 'AI Agent')}</div>
+            <div class="hn-agent-card__context">${this.renderContextLine()}</div>
+          </div>
+          <button type="button"
+                  class="btn btn-default btn-sm hn-agent-card__toggle"
+                  aria-expanded=${this.collapsed ? 'false' : 'true'}
+                  aria-controls="hn-agent-card-body"
+                  title=${toggleLabel}
+                  aria-label=${toggleLabel}>
             <typo3-backend-icon
-                identifier=${this.collapsed ? 'actions-chevron-down' : 'actions-chevron-up'}
+                identifier=${this.collapsed ? 'actions-view-list-expand' : 'actions-view-list-collapse'}
                 size="small"></typo3-backend-icon>
-          </span>
-        </button>
-        <div id="hn-agent-card-body" class="hn-agent-card__body" ?hidden=${this.collapsed}>
-          ${content}
+          </button>
+        </div>
+        <div id="hn-agent-card-body" class=${this.cardBodyClass} ${ref(this.cardBodyRef)}>
+          <div class="hn-agent-card__body">${content}</div>
         </div>
       </section>
     `;
