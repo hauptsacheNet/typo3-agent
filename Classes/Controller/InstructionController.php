@@ -15,9 +15,11 @@ use TYPO3\CMS\Core\Page\PageRenderer;
 /**
  * Backend module "AI Agent › Instructions" (agent_instructions).
  *
- * Lists the active tx_agent_instruction records. Instructions are global, so
- * the module has no page tree. Users with modify rights on the table get
- * edit/delete/new actions that open FormEngine with a return URL back here.
+ * Lists all tx_agent_instruction records (hidden and time-restricted ones
+ * included, marked as inactive). Instructions are global, so the module has
+ * no page tree. Users with modify rights on the table get new/edit/hide/
+ * delete and bulk-delete actions; the record icon opens the core context
+ * menu for everyone.
  */
 #[AsController]
 class InstructionController
@@ -37,8 +39,11 @@ class InstructionController
         $view->setTitle($GLOBALS['LANG']->sL('LLL:EXT:agent/Resources/Private/Language/locallang.xlf:instructions.heading'));
 
         $returnUrl = (string)$this->uriBuilder->buildUriFromRoute(self::ROUTE);
-        $instructions = $this->instructionRepository->findActive();
-        $canEditInstructions = (bool)$GLOBALS['BE_USER']->check('tables_modify', 'tx_agent_instruction');
+        $instructions = $this->instructionRepository->findAllForBackendList();
+        $backendUser = $GLOBALS['BE_USER'];
+        $canEditInstructions = (bool)$backendUser->check('tables_modify', 'tx_agent_instruction');
+        $canToggleVisibility = $canEditInstructions
+            && (bool)$backendUser->check('non_exclude_fields', 'tx_agent_instruction:hidden');
 
         $newInstructionUri = '';
         if ($canEditInstructions) {
@@ -51,6 +56,12 @@ class InstructionController
                     'cmd' => ['tx_agent_instruction' => [(int)$instruction['uid'] => ['delete' => 1]]],
                     'redirect' => $returnUrl,
                 ]);
+                if ($canToggleVisibility) {
+                    $instruction['toggleVisibilityUri'] = (string)$this->uriBuilder->buildUriFromRoute('tce_db', [
+                        'data' => ['tx_agent_instruction' => [(int)$instruction['uid'] => ['hidden' => $instruction['hidden'] ? 0 : 1]]],
+                        'redirect' => $returnUrl,
+                    ]);
+                }
             }
             unset($instruction);
             // Place new records next to existing ones; the table allows the
@@ -63,6 +74,7 @@ class InstructionController
         }
 
         $this->pageRenderer->loadJavaScriptModule('@hn/agent/delete-confirm.js');
+        $this->pageRenderer->loadJavaScriptModule('@hn/agent/record-list.js');
 
         $collapsedTables = (array)($GLOBALS['BE_USER']->uc['moduleData']['web_list']['collapsedTables'] ?? []);
 
@@ -70,7 +82,29 @@ class InstructionController
             'instructions' => $instructions,
             'canEditInstructions' => $canEditInstructions,
             'newInstructionUri' => $newInstructionUri,
+            'returnUrl' => $returnUrl,
+            'bulkDeleteConfig' => $this->buildBulkDeleteConfig('tx_agent_instruction', $returnUrl),
             'collapsed' => (bool)($collapsedTables['agent-instructions'] ?? false),
         ])->renderResponse('Instruction/Index');
+    }
+
+    /**
+     * JSON config for the "hn-delete" multi-record-selection action, read by
+     * @hn/agent/record-list.js.
+     */
+    private function buildBulkDeleteConfig(string $table, string $returnUrl): string
+    {
+        $languageService = $GLOBALS['LANG'];
+        $prefix = 'LLL:EXT:agent/Resources/Private/Language/locallang.xlf:';
+        return (string)json_encode([
+            'idField' => 'uid',
+            'tableName' => $table,
+            'returnUrl' => $returnUrl,
+            'title' => $languageService->sL($prefix . 'list.bulkDelete.title'),
+            'content' => $languageService->sL($prefix . 'list.bulkDelete.confirm'),
+            'error' => $languageService->sL($prefix . 'list.bulkDelete.error'),
+            'ok' => $languageService->sL('LLL:EXT:core/Resources/Private/Language/locallang_core.xlf:cm.delete'),
+            'cancel' => $languageService->sL('LLL:EXT:core/Resources/Private/Language/locallang_common.xlf:cancel'),
+        ]);
     }
 }

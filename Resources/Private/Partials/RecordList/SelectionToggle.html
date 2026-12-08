@@ -1,0 +1,36 @@
+<html xmlns:f="http://typo3.org/ns/TYPO3/CMS/Fluid/ViewHelpers"
+      xmlns:core="http://typo3.org/ns/TYPO3/CMS/Core/ViewHelpers"
+      data-namespace-typo3-fluid="true">
+<f:comment>
+    Check-all dropdown for the checkbox column header, same markup as the core
+    record list so @typo3/backend/multi-record-selection.js drives it.
+</f:comment>
+<div class="dropdown">
+    <button type="button"
+            class="dropdown-toggle dropdown-toggle-link t3js-multi-record-selection-check-actions-toggle"
+            data-bs-toggle="dropdown" data-bs-boundary="window" aria-expanded="false"
+            aria-label="{f:translate(key: 'LLL:EXT:core/Resources/Private/Language/locallang_core.xlf:labels.openSelectionOptions')}">
+        <core:icon identifier="actions-selection" size="small"/>
+    </button>
+    <ul class="dropdown-menu t3js-multi-record-selection-check-actions">
+        <li>
+            <button type="button" class="dropdown-item" data-multi-record-selection-check-action="check-all">
+                <core:icon identifier="actions-selection-elements-all" size="small"/>
+                <f:translate key="LLL:EXT:core/Resources/Private/Language/locallang_core.xlf:labels.checkAll"/>
+            </button>
+        </li>
+        <li>
+            <button type="button" class="dropdown-item" data-multi-record-selection-check-action="check-none">
+                <core:icon identifier="actions-selection-elements-none" size="small"/>
+                <f:translate key="LLL:EXT:core/Resources/Private/Language/locallang_core.xlf:labels.uncheckAll"/>
+            </button>
+        </li>
+        <li>
+            <button type="button" class="dropdown-item" disabled data-multi-record-selection-check-action="toggle">
+                <core:icon identifier="actions-selection-elements-invert" size="small"/>
+                <f:translate key="LLL:EXT:core/Resources/Private/Language/locallang_core.xlf:labels.toggleSelection"/>
+            </button>
+        </li>
+    </ul>
+</div>
+</html>

@@ -180,6 +180,21 @@
             <trans-unit id="instructions.action.edit" resname="instructions.action.edit">
                 <source>Edit instruction</source>
             </trans-unit>
+            <trans-unit id="list.bulkDelete.title" resname="list.bulkDelete.title">
+                <source>Delete selected records</source>
+            </trans-unit>
+            <trans-unit id="list.bulkDelete.confirm" resname="list.bulkDelete.confirm">
+                <source>Do you really want to delete the selected records?</source>
+            </trans-unit>
+            <trans-unit id="list.bulkDelete.error" resname="list.bulkDelete.error">
+                <source>The selected records could not be deleted.</source>
+            </trans-unit>
+            <trans-unit id="instructions.badge.inactive" resname="instructions.badge.inactive">
+                <source>inactive</source>
+            </trans-unit>
+            <trans-unit id="instructions.badge.inactive.title" resname="instructions.badge.inactive.title">
+                <source>Hidden, outside its start/stop time or without content: not used by the agent</source>
+            </trans-unit>
             <trans-unit id="instructions.action.delete" resname="instructions.action.delete">
                 <source>Delete instruction</source>
             </trans-unit>

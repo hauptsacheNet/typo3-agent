@@ -51,7 +51,9 @@
                 showUser: isAdmin,
                 identifier: 'agent-tasks-current',
                 headingLabel: 'LLL:EXT:agent/Resources/Private/Language/locallang.xlf:index.section.current',
-                collapsed: collapsed.current
+                collapsed: collapsed.current,
+                canDelete: canDeleteTasks,
+                bulkDeleteConfig: bulkDeleteConfig
             }"/>
         </f:then>
         <f:else>
@@ -69,7 +71,9 @@
             showUser: isAdmin,
             identifier: 'agent-tasks-subpages',
             headingLabel: 'LLL:EXT:agent/Resources/Private/Language/locallang.xlf:index.section.subpages',
-            collapsed: collapsed.subpages
+            collapsed: collapsed.subpages,
+            canDelete: canDeleteTasks,
+            bulkDeleteConfig: bulkDeleteConfig
         }"/>
     </f:if>
 </f:section>
