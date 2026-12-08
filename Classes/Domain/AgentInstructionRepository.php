@@ -114,6 +114,50 @@ class AgentInstructionRepository
     }
 
     /**
+     * All non-deleted instructions for the backend list, including hidden,
+     * time-restricted and empty ones, so editors can manage every record.
+     * `active` tells whether the record currently reaches the agent.
+     *
+     * @return array<int, array{uid:int, pid:int, title:string, description:string, instruction:string, mode:string, hidden:int, starttime:int, endtime:int, active:bool}>
+     */
+    public function findAllForBackendList(): array
+    {
+        $qb = $this->connectionPool->getQueryBuilderForTable(self::TABLE);
+        $qb->getRestrictions()->removeAll()->add(new DeletedRestriction());
+        $rows = $qb
+            ->select('uid', 'pid', 'title', 'description', 'instruction', 'mode', 'hidden', 'starttime', 'endtime')
+            ->from(self::TABLE)
+            ->orderBy('sorting', 'ASC')
+            ->executeQuery()
+            ->fetchAllAssociative();
+
+        $now = (int)($GLOBALS['EXEC_TIME'] ?? time());
+        $instructions = [];
+        foreach ($rows as $row) {
+            $hidden = (int)($row['hidden'] ?? 0);
+            $starttime = (int)($row['starttime'] ?? 0);
+            $endtime = (int)($row['endtime'] ?? 0);
+            $instruction = trim((string)($row['instruction'] ?? ''));
+            $instructions[] = [
+                'uid' => (int)$row['uid'],
+                'pid' => (int)($row['pid'] ?? 0),
+                'title' => (string)($row['title'] ?? ''),
+                'description' => (string)($row['description'] ?? ''),
+                'instruction' => $instruction,
+                'mode' => (string)($row['mode'] ?? '') === self::MODE_ON_DEMAND ? self::MODE_ON_DEMAND : self::MODE_ALWAYS,
+                'hidden' => $hidden,
+                'starttime' => $starttime,
+                'endtime' => $endtime,
+                'active' => $hidden === 0
+                    && $instruction !== ''
+                    && ($starttime === 0 || $starttime <= $now)
+                    && ($endtime === 0 || $endtime > $now),
+            ];
+        }
+        return $instructions;
+    }
+
+    /**
      * Fetch active instructions, optionally filtered by a predicate on the
      * mapped row.
      *

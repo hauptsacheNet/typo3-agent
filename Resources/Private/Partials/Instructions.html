@@ -3,7 +3,10 @@
       data-namespace-typo3-fluid="true">
 <f:comment>
     Editor-maintained agent instructions, rendered with the same recordlist
-    table pattern as TaskTable.html so the heading, collapse toggle, and
+    table pattern as TaskTable.html and the core record list building blocks
+    (record icon with context menu, multi-record selection with bulk delete,
+    hide/unhide toggle via tce_db). Hidden, time-restricted and empty records
+    are listed too, marked "inactive", since the agent ignores them so the heading, collapse toggle, and
     persistence-via-BE-user-uc all work out of the box (handled by
     @typo3/backend/recordlist.js, imported in Instruction/Index.html). The
     persistent collapsed state is stored under
@@ -26,7 +29,7 @@
 </f:comment>
 <f:if condition="{instructions}">
     <f:then>
-        <div class="recordlist">
+        <div class="recordlist" data-multi-record-selection-identifier="{identifier}">
             <div class="recordlist-heading">
                 <div class="recordlist-heading-row">
                     <div class="recordlist-heading-title">
@@ -56,6 +59,9 @@
                         </button>
                     </div>
                 </div>
+                <f:if condition="{canEditInstructions}">
+                    <f:render partial="RecordList/SelectionActions" arguments="{bulkDeleteConfig: bulkDeleteConfig}"/>
+                </f:if>
             </div>
             <div class="collapse{f:if(condition: collapsed, else: ' show')}"
                  data-state="{f:if(condition: collapsed, then: 'collapsed', else: 'expanded')}"
@@ -63,7 +69,10 @@
                 <div class="table-fit">
                     <table class="table table-striped table-hover">
                         <colgroup>
-                            <col>
+                            <f:if condition="{canEditInstructions}">
+                                <col class="col-checkbox">
+                            </f:if>
+                            <col class="col-icon">
                             <col>
                             <col>
                             <col>
@@ -74,10 +83,12 @@
                         </colgroup>
                         <thead>
                         <tr>
-                            <th>
-                                <f:translate
-                                        key="LLL:EXT:agent/Resources/Private/Language/locallang.xlf:instructions.column.id"/>
-                            </th>
+                            <f:if condition="{canEditInstructions}">
+                                <th class="col-checkbox">
+                                    <f:render partial="RecordList/SelectionToggle"/>
+                                </th>
+                            </f:if>
+                            <th class="col-icon"></th>
                             <th>
                                 <f:translate
                                         key="LLL:EXT:agent/Resources/Private/Language/locallang.xlf:instructions.column.name"/>
@@ -101,9 +112,29 @@
                         </thead>
                         <tbody>
                         <f:for each="{instructions}" as="instruction">
-                            <tr>
-                                <td>{instruction.uid}</td>
-                                <td class="col-title col-responsive nowrap"><strong>{instruction.title}</strong></td>
+                            <tr data-uid="{instruction.uid}"
+                                data-table="tx_agent_instruction"
+                                data-multi-record-selection-element="true"
+                                class="{f:if(condition: instruction.active, else: 'text-body-secondary')}">
+                                <f:if condition="{canEditInstructions}">
+                                    <td class="col-checkbox">
+                                        <span class="form-check form-check-type-toggle">
+                                            <input class="form-check-input t3js-multi-record-selection-check" type="checkbox"/>
+                                        </span>
+                                    </td>
+                                </f:if>
+                                <td class="col-icon">
+                                    <f:render partial="RecordList/ContextMenuIcon" arguments="{table: 'tx_agent_instruction', row: instruction}"/>
+                                </td>
+                                <td class="col-title col-responsive nowrap">
+                                    <strong>{instruction.title}</strong>
+                                    <f:if condition="!{instruction.active}">
+                                        <span class="badge badge-default ms-1"
+                                              title="{f:translate(key: 'LLL:EXT:agent/Resources/Private/Language/locallang.xlf:instructions.badge.inactive.title')}">
+                                            <f:translate key="LLL:EXT:agent/Resources/Private/Language/locallang.xlf:instructions.badge.inactive"/>
+                                        </span>
+                                    </f:if>
+                                </td>
                                 <td>
                                     <f:if condition="{instruction.mode} == 'on_demand'">
                                         <f:then><span class="badge badge-info"><f:translate
@@ -138,6 +169,24 @@
                                                title="{f:translate(key: 'LLL:EXT:agent/Resources/Private/Language/locallang.xlf:instructions.action.edit')}">
                                                 <core:icon identifier="actions-open" size="small"/>
                                             </a>
+                                            <f:if condition="{instruction.toggleVisibilityUri}">
+                                                <f:if condition="{instruction.hidden}">
+                                                    <f:then>
+                                                        <a href="{instruction.toggleVisibilityUri}"
+                                                           class="btn btn-default"
+                                                           title="{f:translate(key: 'LLL:EXT:core/Resources/Private/Language/locallang_mod_web_list.xlf:unHide')}">
+                                                            <core:icon identifier="actions-edit-unhide" size="small"/>
+                                                        </a>
+                                                    </f:then>
+                                                    <f:else>
+                                                        <a href="{instruction.toggleVisibilityUri}"
+                                                           class="btn btn-default"
+                                                           title="{f:translate(key: 'LLL:EXT:core/Resources/Private/Language/locallang_mod_web_list.xlf:hide')}">
+                                                            <core:icon identifier="actions-edit-hide" size="small"/>
+                                                        </a>
+                                                    </f:else>
+                                                </f:if>
+                                            </f:if>
                                             <a href="{instruction.deleteUri}"
                                                class="btn btn-default"
                                                data-hn-delete-confirm=""

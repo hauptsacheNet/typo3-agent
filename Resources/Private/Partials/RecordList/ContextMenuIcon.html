@@ -1,0 +1,16 @@
+<html xmlns:f="http://typo3.org/ns/TYPO3/CMS/Fluid/ViewHelpers"
+      xmlns:core="http://typo3.org/ns/TYPO3/CMS/Core/ViewHelpers"
+      data-namespace-typo3-fluid="true">
+<f:comment>
+    Record icon that opens the core context menu (edit, info, history, hide,
+    delete …, permission-checked by the core), like in the List module.
+</f:comment>
+<button type="button"
+        class="btn btn-link p-0"
+        data-contextmenu-trigger="click"
+        data-contextmenu-table="{table}"
+        data-contextmenu-uid="{row.uid}"
+        aria-label="{f:translate(key: 'LLL:EXT:core/Resources/Private/Language/locallang_core.xlf:labels.contextMenu.open')}">
+    <span title="id={row.uid}"><core:iconForRecord table="{table}" row="{row}"/></span>
+</button>
+</html>

@@ -138,6 +138,7 @@ class ChatController
         unset($task);
 
         $this->pageRenderer->loadJavaScriptModule('@hn/agent/delete-confirm.js');
+        $this->pageRenderer->loadJavaScriptModule('@hn/agent/record-list.js');
 
         $this->addReloadButton($view, $request);
 
@@ -171,6 +172,9 @@ class ChatController
             'isAdmin' => $isAdmin,
             'taskCreators' => $taskCreators,
             'filterUserId' => $filterUserId,
+            'returnUrl' => $returnUrl,
+            'bulkDeleteConfig' => $this->buildBulkDeleteConfig('tx_agent_task', $returnUrl),
+            'canDeleteTasks' => (bool)$GLOBALS['BE_USER']->check('tables_modify', 'tx_agent_task'),
         ])->renderResponse('Chat/Index');
     }
 
@@ -442,4 +446,23 @@ class ChatController
         return (int)($request->getQueryParams()['id'] ?? $request->getParsedBody()['id'] ?? 0);
     }
 
+    /**
+     * JSON config for the "hn-delete" multi-record-selection action, read by
+     * @hn/agent/record-list.js.
+     */
+    private function buildBulkDeleteConfig(string $table, string $returnUrl): string
+    {
+        $languageService = $GLOBALS['LANG'];
+        $prefix = 'LLL:EXT:agent/Resources/Private/Language/locallang.xlf:';
+        return (string)json_encode([
+            'idField' => 'uid',
+            'tableName' => $table,
+            'returnUrl' => $returnUrl,
+            'title' => $languageService->sL($prefix . 'list.bulkDelete.title'),
+            'content' => $languageService->sL($prefix . 'list.bulkDelete.confirm'),
+            'error' => $languageService->sL($prefix . 'list.bulkDelete.error'),
+            'ok' => $languageService->sL('LLL:EXT:core/Resources/Private/Language/locallang_core.xlf:cm.delete'),
+            'cancel' => $languageService->sL('LLL:EXT:core/Resources/Private/Language/locallang_common.xlf:cancel'),
+        ]);
+    }
 }
