@@ -59,6 +59,30 @@ test.describe('Agent Backend Module', () => {
     await shot('tool-call-expanded');
   });
 
+  test('chat view keeps the doc header above the chat without horizontal overflow', async ({ agentModule, shot }) => {
+    await agentModule.createTask('Say hello for the layout test.');
+    await expect(agentModule.chat().getByText('FAKE-LLM-REPLY', { exact: false }).first())
+      .toBeVisible({ timeout: 20000 });
+
+    // The split layout defines its own module grid; if its area names do not
+    // match the core's, the doc header lands in an implicit extra column
+    // beside the module and the whole module scrolls sideways.
+    const docHeader = agentModule.frame.locator('.module-docheader').first();
+    const body = agentModule.frame.locator('.module-body');
+    const headerBox = await docHeader.boundingBox();
+    const bodyBox = await body.boundingBox();
+    expect(headerBox).not.toBeNull();
+    expect(bodyBox).not.toBeNull();
+    expect(headerBox!.x).toBeCloseTo(bodyBox!.x, 0);
+    expect(headerBox!.y + headerBox!.height).toBeLessThanOrEqual(bodyBox!.y + 1);
+
+    const overflow = await agentModule.frame.locator('html').evaluate(
+      (html) => html.scrollWidth - html.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+    await shot('chat-layout');
+  });
+
   test('follow-up message continues the conversation', async ({ agentModule, shot }) => {
     await agentModule.createTask('Say hello once for the follow-up test.');
     await expect(agentModule.chat().getByText('FAKE-LLM-REPLY', { exact: false }).first())
