@@ -119,6 +119,26 @@
                 <source>Open chat</source>
                 <target>Chat öffnen</target>
             </trans-unit>
+            <trans-unit id="newTask.newChat" resname="newTask.newChat">
+                <source>New chat</source>
+                <target>Neuer Chat</target>
+            </trans-unit>
+            <trans-unit id="newTask.openInModule" resname="newTask.openInModule">
+                <source>Open in chat module</source>
+                <target>Im Chat-Modul öffnen</target>
+            </trans-unit>
+            <trans-unit id="newTask.reloadNotice" resname="newTask.reloadNotice">
+                <source>The agent changed content. Reload the view to see it.</source>
+                <target>Der Agent hat Inhalte geändert. Lade die Ansicht neu, um sie zu sehen.</target>
+            </trans-unit>
+            <trans-unit id="newTask.reloadNotice.unsaved" resname="newTask.reloadNotice.unsaved">
+                <source>Your unsaved changes in the form will be lost.</source>
+                <target>Deine ungespeicherten Eingaben im Formular gehen dabei verloren.</target>
+            </trans-unit>
+            <trans-unit id="newTask.reload" resname="newTask.reload">
+                <source>Reload view</source>
+                <target>Ansicht neu laden</target>
+            </trans-unit>
             <trans-unit id="newTask.card.title" resname="newTask.card.title">
                 <source>AI Agent</source>
                 <target>KI-Agent</target>

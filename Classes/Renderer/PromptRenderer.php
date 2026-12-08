@@ -233,6 +233,14 @@ class PromptRenderer
         $this->registerUploadContext($pageId, $tableName);
 
         $this->pageRenderer->addInlineSetting('Agent', 'newTaskUri', $actionUri);
+        // The card runs new chats in place and reopens them from here after
+        // the page reloaded to show the agent's changes.
+        $this->pageRenderer->addInlineSetting(
+            'Agent',
+            'inlineChatUri',
+            (string)$this->uriBuilder->buildUriFromRoute('web_typo3_agent_tasks.inlineChat', ['id' => $pageId]),
+        );
+        $this->pageRenderer->addInlineSetting('Agent', 'pageId', $pageId);
         $this->pageRenderer->addInlineSetting('Agent', 'table', $tableName);
         $this->pageRenderer->addInlineSetting('Agent', 'uid', (string)$uid);
         $this->pageRenderer->addInlineSetting('Agent', 'placeholder', $placeholder);
@@ -242,6 +250,11 @@ class PromptRenderer
         $this->pageRenderer->addInlineSetting('Agent', 'collapsed', $this->isPromptCollapsed());
         $this->pageRenderer->addInlineSetting('Agent', 'collapsedStorageKey', self::COLLAPSED_UC_KEY);
         $this->pageRenderer->addInlineSetting('Agent', 'recentChats', $this->recentChats());
+        $this->pageRenderer->addInlineSetting(
+            'Agent',
+            'recentChatsUri',
+            (string)$this->uriBuilder->buildUriFromRoute('web_typo3_agent_tasks.recentChats', ['id' => $pageId]),
+        );
         $this->pageRenderer->addInlineSetting('Agent', 'recentChatsCollapsed', $this->isUcFlagSet(self::RECENT_CHATS_COLLAPSED_UC_KEY));
         $this->pageRenderer->addInlineSetting('Agent', 'recentChatsCollapsedStorageKey', self::RECENT_CHATS_COLLAPSED_UC_KEY);
         $this->pageRenderer->addInlineLanguageLabelFile('EXT:agent/Resources/Private/Language/locallang.xlf');

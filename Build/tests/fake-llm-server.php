@@ -20,6 +20,9 @@ declare(strict_types=1);
  *    → emit a GetPage tool call (exercises the full tool-execution loop).
  *  - Last user message contains "E2E-TOOL" and a tool result is present
  *    → emit the final text "FAKE-LLM-TOOL-DONE ...".
+ *  - Last user message contains 'E2E-WRITE "<headline>"' → a WriteTable call
+ *    setting that headline on content element 1, then "FAKE-LLM-WRITE-DONE ..."
+ *    (a turn that changes content, e.g. for the reload after an inline chat).
  *  - Anything else → emit "FAKE-LLM-REPLY ..." echoing the user message.
  */
 
@@ -62,9 +65,12 @@ if ($lastUserIndex >= 0) {
         }
     }
 }
+// Only results of this server's own calls count: a new chat also has the
+// agent's context turn (GetPage/ReadTable) after the user message.
 $hasToolResultAfterUser = false;
 foreach ($messages as $index => $message) {
-    if ($index > $lastUserIndex && ($message['role'] ?? '') === 'tool') {
+    if ($index > $lastUserIndex && ($message['role'] ?? '') === 'tool'
+        && str_starts_with((string)($message['tool_call_id'] ?? ''), 'call_e2e_')) {
         $hasToolResultAfterUser = true;
         break;
     }
@@ -72,7 +78,26 @@ foreach ($messages as $index => $message) {
 
 // Decide on the assistant turn.
 $toolCalls = null;
-if (str_contains($userText, 'E2E-TOOL') && !$hasToolResultAfterUser) {
+if (str_contains($userText, 'E2E-WRITE') && !$hasToolResultAfterUser) {
+    $headline = preg_match('/E2E-WRITE "([^"]+)"/', $userText, $match) === 1 ? $match[1] : 'Changed by the E2E agent';
+    $toolCalls = [[
+        'index' => 0,
+        'id' => 'call_e2e_writetable',
+        'type' => 'function',
+        'function' => [
+            'name' => 'WriteTable',
+            'arguments' => json_encode([
+                'action' => 'update',
+                'table' => 'tt_content',
+                'uid' => 1,
+                'data' => ['header' => $headline],
+            ], JSON_UNESCAPED_UNICODE),
+        ],
+    ]];
+    $text = null;
+} elseif (str_contains($userText, 'E2E-WRITE')) {
+    $text = 'FAKE-LLM-WRITE-DONE: I changed the headline of content element 1.';
+} elseif (str_contains($userText, 'E2E-TOOL') && !$hasToolResultAfterUser) {
     $toolCalls = [[
         'index' => 0,
         'id' => 'call_e2e_getpage',

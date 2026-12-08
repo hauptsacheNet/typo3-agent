@@ -11,9 +11,12 @@ var __decorateClass = (decorators, target, key, kind) => {
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { createRef, ref } from "lit/directives/ref.js";
+import { keyed } from "lit/directives/keyed.js";
 import { Collapse } from "bootstrap";
 import Persistent from "@typo3/backend/storage/persistent.js";
+import "@typo3/backend/element/spinner-element.js";
 import "@hn/agent/message-composer.js";
+import "@hn/agent/page-tree-refresh.js";
 function label(key, fallback, ...args) {
   let text = TYPO3?.lang?.[key] ?? fallback;
   for (const arg of args) {
@@ -21,6 +24,8 @@ function label(key, fallback, ...args) {
   }
   return text;
 }
+const OPEN_CHAT_STORAGE_KEY = "hn-agent.inlineChat";
+const REQUESTED_CHAT_TTL_MS = 6e4;
 const RECENT_CHATS_LIMIT = 20;
 const RECENT_CHATS_PAGE_SIZE = 3;
 const STATUS_BADGES = {
@@ -34,6 +39,8 @@ let NewTaskElement = class extends LitElement {
   constructor() {
     super(...arguments);
     this.actionUri = "";
+    this.inlineChatUri = "";
+    this.pageId = 0;
     this.table = "";
     this.uid = 0;
     this.placeholder = "";
@@ -45,16 +52,33 @@ let NewTaskElement = class extends LitElement {
     this.collapsed = false;
     this.collapsedStorageKey = "";
     this.recentChats = [];
+    this.recentChatsUri = "";
     this.recentChatsCollapsed = false;
     this.recentChatsStorageKey = "";
     this.submitting = false;
     this.errorMessage = "";
     this.recentChatsVisible = RECENT_CHATS_PAGE_SIZE;
+    this.chat = null;
+    this.restoring = false;
+    this.reloadNotice = "";
     this.cardBodyRef = createRef();
   }
   // No Shadow DOM — use TYPO3 backend Bootstrap CSS
   createRenderRoot() {
     return this;
+  }
+  get runsInline() {
+    return this.embedded && this.inlineChatUri !== "";
+  }
+  /** Where the card is: a chat reopens only in the same workspace and context. */
+  get chatContext() {
+    return [this.workspaceId, this.pageId, this.table, this.uid].join(":");
+  }
+  connectedCallback() {
+    super.connectedCallback();
+    if (this.runsInline && !this.isLive) {
+      void this.restoreChat();
+    }
   }
   get isLive() {
     return this.workspaceId <= 0;
@@ -63,6 +87,10 @@ let NewTaskElement = class extends LitElement {
     const { message, attachments } = e.detail;
     this.submitting = true;
     this.errorMessage = "";
+    if (this.runsInline) {
+      await this.startInlineChat(message, attachments);
+      return;
+    }
     const formData = new FormData();
     formData.append("message", message);
     formData.append("table", this.table);
@@ -89,6 +117,141 @@ let NewTaskElement = class extends LitElement {
       this.errorMessage = err.message || String(err);
       this.submitting = false;
     }
+  }
+  /** Creates the chat and runs it in the card; the user stays on the page. */
+  async startInlineChat(message, attachments) {
+    const formData = new FormData();
+    formData.append("message", message);
+    formData.append("table", this.table);
+    formData.append("uid", String(this.uid));
+    formData.append("return_url", this.returnUrl);
+    formData.append("attachments", JSON.stringify(attachments.map((a) => ({
+      uid: a.uid,
+      identifier: a.identifier,
+      name: a.name
+    }))));
+    try {
+      const response = await fetch(this.actionUri, {
+        method: "POST",
+        body: formData,
+        headers: { Accept: "application/json" }
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.streamUri) {
+        this.errorMessage = payload.error ?? `Request failed (${response.status})`;
+        return;
+      }
+      await this.openChat(payload);
+      void this.refreshRecentChats();
+    } catch (err) {
+      this.errorMessage = err.message || String(err);
+    } finally {
+      this.submitting = false;
+    }
+  }
+  async openChat(chat) {
+    await import("@hn/agent/chat-element.js");
+    this.chat = chat;
+    this.reloadNotice = "";
+    const stored = { task: chat.uid, context: this.chatContext };
+    try {
+      sessionStorage.setItem(OPEN_CHAT_STORAGE_KEY, JSON.stringify(stored));
+    } catch {
+    }
+  }
+  async restoreChat() {
+    let stored = null;
+    try {
+      stored = JSON.parse(sessionStorage.getItem(OPEN_CHAT_STORAGE_KEY) ?? "null");
+    } catch {
+      stored = null;
+    }
+    if (!stored?.task) {
+      return;
+    }
+    const requested = stored.context === "" && Date.now() - (stored.requestedAt ?? 0) < REQUESTED_CHAT_TTL_MS;
+    if (!requested && stored.context !== this.chatContext) {
+      this.forgetChat();
+      return;
+    }
+    this.restoring = true;
+    try {
+      const url = new URL(this.inlineChatUri, window.location.href);
+      url.searchParams.set("task", String(stored.task));
+      const response = await fetch(url.toString(), { headers: { Accept: "application/json" } });
+      if (!response.ok) {
+        this.forgetChat();
+        return;
+      }
+      await this.openChat(await response.json());
+    } catch {
+      this.forgetChat();
+    } finally {
+      this.restoring = false;
+    }
+  }
+  /**
+   * An entry of the recent chats leads to where the chat was started; the
+   * card there opens the chat (see restoreChat()).
+   */
+  openChatAtOrigin(e, chat) {
+    if (!this.runsInline || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+      return;
+    }
+    const stored = { task: chat.uid, context: "", requestedAt: Date.now() };
+    try {
+      sessionStorage.setItem(OPEN_CHAT_STORAGE_KEY, JSON.stringify(stored));
+    } catch {
+    }
+  }
+  async refreshRecentChats() {
+    if (this.recentChatsUri === "") {
+      return;
+    }
+    try {
+      const response = await fetch(this.recentChatsUri, { headers: { Accept: "application/json" } });
+      if (response.ok) {
+        this.recentChats = await response.json();
+      }
+    } catch {
+    }
+  }
+  forgetChat() {
+    try {
+      sessionStorage.removeItem(OPEN_CHAT_STORAGE_KEY);
+    } catch {
+    }
+  }
+  startNewChat() {
+    this.chat = null;
+    this.reloadNotice = "";
+    this.errorMessage = "";
+    this.forgetChat();
+    void this.updateComplete.then(() => {
+      this.querySelector("hn-agent-message-composer textarea")?.focus();
+    });
+  }
+  /**
+   * After a turn that changed content the module below still shows the old
+   * state: a notice offers to reload it (the card reopens the chat then).
+   * The user reloads when it suits them; it also warns when FormEngine holds
+   * unsaved input that the reload would discard.
+   */
+  onTurnEnd(e) {
+    void this.refreshRecentChats();
+    if (e.detail.changes <= 0) {
+      return;
+    }
+    this.reloadNotice = this.hasUnsavedFormChanges() ? "unsaved" : "changes";
+  }
+  /** Same check as FormEngine.hasChange(). */
+  hasUnsavedFormChanges() {
+    return document.querySelector('form[name="editform"] .has-change, [name^="data["].has-change') !== null;
+  }
+  reloadModule() {
+    const url = new URL(window.location.href);
+    url.hash = "";
+    window.location.replace(url.toString());
   }
   /**
    * Animated toggle the same way the TYPO3 core does it (module menu):
@@ -117,7 +280,18 @@ let NewTaskElement = class extends LitElement {
     if (!this.actionUri) {
       return nothing;
     }
-    const content = this.isLive ? this.renderLiveCallout() : this.renderComposer();
+    let content;
+    if (this.isLive) {
+      content = this.renderLiveCallout();
+    } else if (this.chat !== null) {
+      content = this.renderInlineChat(this.chat);
+    } else if (this.restoring) {
+      content = html`<div class="hn-agent-inline-chat__restoring">
+        <typo3-backend-spinner size="medium"></typo3-backend-spinner>
+      </div>`;
+    } else {
+      content = this.renderComposer();
+    }
     return this.embedded ? this.renderCard(content) : content;
   }
   renderCard(content) {
@@ -162,7 +336,7 @@ let NewTaskElement = class extends LitElement {
     }
   }
   renderRecentChats() {
-    const chats = (Array.isArray(this.recentChats) ? this.recentChats : []).slice(0, RECENT_CHATS_LIMIT);
+    const chats = (Array.isArray(this.recentChats) ? this.recentChats : []).filter((chat) => chat.uid !== this.chat?.uid).slice(0, RECENT_CHATS_LIMIT);
     if (chats.length === 0) {
       return nothing;
     }
@@ -190,7 +364,8 @@ let NewTaskElement = class extends LitElement {
       const openChat = label("newTask.openChat", "Open chat");
       return html`
                 <div class="list-group-item list-group-item-action hn-agent-recent-chats__item">
-                  <a class="hn-agent-recent-chats__origin" href=${chat.originUri}>
+                  <a class="hn-agent-recent-chats__origin" href=${chat.originUri}
+                      @click=${(e) => this.openChatAtOrigin(e, chat)}>
                     <span class="hn-agent-recent-chats__title">${chat.title}</span>
                     <span class="hn-agent-recent-chats__meta">
                       ${chat.pageTitle}${chat.recordTitle ? html` › <span title=${chat.recordType}>${chat.recordTitle}</span>` : nothing}
@@ -216,6 +391,46 @@ let NewTaskElement = class extends LitElement {
             </button>
           ` : nothing}
         `}
+      </div>
+    `;
+  }
+  renderInlineChat(chat) {
+    return html`
+      <div class="hn-agent-inline-chat">
+        <div class="hn-agent-inline-chat__toolbar">
+          <span class="hn-agent-inline-chat__title" title=${chat.title}>${chat.title}</span>
+          <button type="button" class="btn btn-default btn-sm" @click=${this.startNewChat}>
+            <typo3-backend-icon identifier="actions-add" size="small"></typo3-backend-icon>
+            ${label("newTask.newChat", "New chat")}
+          </button>
+          <a class="btn btn-default btn-sm" href=${chat.chatUri}>
+            <typo3-backend-icon identifier="module-typo3-agent-tasks" size="small"></typo3-backend-icon>
+            ${label("newTask.openInModule", "Open in chat module")}
+          </a>
+        </div>
+        ${this.reloadNotice !== "" ? html`
+          <div class="alert alert-info hn-agent-inline-chat__notice">
+            <span>
+              ${label("newTask.reloadNotice", "The agent changed content. Reload the view to see it.")}
+              ${this.reloadNotice === "unsaved" ? label("newTask.reloadNotice.unsaved", "Your unsaved changes in the form will be lost.") : nothing}
+            </span>
+            <button type="button" class="btn btn-default btn-sm" @click=${this.reloadModule}>
+              <typo3-backend-icon identifier="actions-refresh" size="small"></typo3-backend-icon>
+              ${label("newTask.reload", "Reload view")}
+            </button>
+          </div>
+        ` : nothing}
+        ${keyed(chat.uid, html`<hn-agent-chat
+            stream-uri=${chat.streamUri}
+            cancel-uri=${chat.cancelUri}
+            auto-start=${chat.isNew ? "1" : "0"}
+            .initialMessages=${chat.messages}
+            task-workspace-id=${chat.taskWorkspace.id}
+            task-workspace-title=${chat.taskWorkspace.title}
+            active-workspace-id=${chat.activeWorkspace.id}
+            active-workspace-title=${chat.activeWorkspace.title}
+            @hn-agent-turn-end=${this.onTurnEnd}>
+        </hn-agent-chat>`)}
       </div>
     `;
   }
@@ -252,6 +467,12 @@ __decorateClass([
   property({ attribute: "action-uri" })
 ], NewTaskElement.prototype, "actionUri", 2);
 __decorateClass([
+  property({ attribute: "inline-chat-uri" })
+], NewTaskElement.prototype, "inlineChatUri", 2);
+__decorateClass([
+  property({ attribute: "page-id", type: Number })
+], NewTaskElement.prototype, "pageId", 2);
+__decorateClass([
   property()
 ], NewTaskElement.prototype, "table", 2);
 __decorateClass([
@@ -285,6 +506,9 @@ __decorateClass([
   property({ attribute: "recent-chats", type: Array })
 ], NewTaskElement.prototype, "recentChats", 2);
 __decorateClass([
+  property({ attribute: "recent-chats-uri" })
+], NewTaskElement.prototype, "recentChatsUri", 2);
+__decorateClass([
   property({ attribute: "recent-chats-collapsed", type: Boolean })
 ], NewTaskElement.prototype, "recentChatsCollapsed", 2);
 __decorateClass([
@@ -299,6 +523,15 @@ __decorateClass([
 __decorateClass([
   state()
 ], NewTaskElement.prototype, "recentChatsVisible", 2);
+__decorateClass([
+  state()
+], NewTaskElement.prototype, "chat", 2);
+__decorateClass([
+  state()
+], NewTaskElement.prototype, "restoring", 2);
+__decorateClass([
+  state()
+], NewTaskElement.prototype, "reloadNotice", 2);
 NewTaskElement = __decorateClass([
   customElement("hn-agent-new-task")
 ], NewTaskElement);

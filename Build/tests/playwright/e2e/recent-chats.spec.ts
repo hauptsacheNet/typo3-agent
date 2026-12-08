@@ -71,7 +71,7 @@ test.describe('Recent chats in the prompt card', () => {
       .toBeVisible({ timeout: 15000 });
   });
 
-  test('an entry leads back to where the chat was started', async ({ page, agentModule, shot }) => {
+  test('an entry leads back to where the chat was started and opens it there', async ({ page, agentModule, shot }) => {
     const frame = page.frameLocator('#typo3-contentIframe');
     const cardToggle = frame.locator('hn-agent-new-task .hn-agent-card__toggle');
     const items = frame.locator('hn-agent-new-task .hn-agent-recent-chats__item');
@@ -93,13 +93,15 @@ test.describe('Recent chats in the prompt card', () => {
     if (await cardToggle.getAttribute('aria-expanded') === 'false') {
       await cardToggle.click();
     }
+    // Its headline, as other tests may have changed it in the workspace.
+    const elementTitle = await frame.getByRole('textbox', { name: 'Header', exact: true }).inputValue();
     await agentModule.createTask('Recent chat from the content element form');
 
     // In the list, the entry leads back to that edit form, not into the chat.
     await openPageModule();
     await expect(items.first()).toContainText('Recent chat from the content element form');
     // Next to the page, the entry names the content element it was about.
-    await expect(items.first().locator('.hn-agent-recent-chats__meta')).toContainText('Home › Welcome to your default website');
+    await expect(items.first().locator('.hn-agent-recent-chats__meta')).toContainText(`Home › ${elementTitle}`);
     await shot('recent-chat-from-content-element');
     await items.first().locator('.hn-agent-recent-chats__origin').click();
     await expect(frame.locator('form[name="editform"]')).toBeVisible({ timeout: 15000 });
@@ -108,6 +110,12 @@ test.describe('Recent chats in the prompt card', () => {
     )).toBe(true);
     await page.waitForLoadState('networkidle');
     await expect(cardToggle).toBeVisible();
+    // ...where the card opens the chat itself.
+    await expect(frame.locator('hn-agent-new-task .hn-agent-inline-chat__title'))
+      .toHaveText('Recent chat from the content element form', { timeout: 15000 });
+    await expect(frame.locator('hn-agent-new-task hn-agent-chat hn-agent-chat-bubble', {
+      hasText: 'You said: Recent chat from the content element form',
+    })).toBeVisible();
     await shot('origin-content-element-form');
   });
 });

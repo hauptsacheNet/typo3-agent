@@ -2,6 +2,8 @@ import '@hn/agent/new-task-element.js';
 
 interface AgentSettings {
   newTaskUri?: string;
+  inlineChatUri?: string;
+  pageId?: number;
   table?: string;
   uid?: string;
   placeholder?: string;
@@ -11,6 +13,7 @@ interface AgentSettings {
   collapsed?: boolean;
   collapsedStorageKey?: string;
   recentChats?: unknown[];
+  recentChatsUri?: string;
   recentChatsCollapsed?: boolean;
   recentChatsCollapsedStorageKey?: string;
 }
@@ -33,6 +36,8 @@ function autoInsert(): void {
 
   const el = document.createElement('hn-agent-new-task');
   el.setAttribute('action-uri', settings.newTaskUri);
+  el.setAttribute('inline-chat-uri', settings.inlineChatUri ?? '');
+  el.setAttribute('page-id', String(settings.pageId ?? 0));
   el.setAttribute('table', settings.table ?? '');
   el.setAttribute('uid', settings.uid ?? '0');
   el.setAttribute('placeholder', settings.placeholder ?? '');
@@ -48,6 +53,7 @@ function autoInsert(): void {
     el.setAttribute('collapsed', '');
   }
   el.setAttribute('recent-chats', JSON.stringify(settings.recentChats ?? []));
+  el.setAttribute('recent-chats-uri', settings.recentChatsUri ?? '');
   el.setAttribute('recent-chats-storage-key', settings.recentChatsCollapsedStorageKey ?? '');
   if (settings.recentChatsCollapsed) {
     el.setAttribute('recent-chats-collapsed', '');
