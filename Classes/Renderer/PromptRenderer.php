@@ -46,9 +46,11 @@ class PromptRenderer
      *
      * `originUri` leads back to where the chat was started (page module,
      * record list or a record's edit form); it falls back to the chat itself
-     * when that place is gone. `chatUri` opens the chat.
+     * when that place is gone. `chatUri` opens the chat. `recordTitle` and
+     * `recordType` name the context record when it is not the page itself,
+     * e.g. a content element; both are empty otherwise.
      *
-     * @return list<array{uid: int, title: string, status: int, tstamp: int, pageTitle: string, originUri: string, chatUri: string}>
+     * @return list<array{uid: int, title: string, status: int, tstamp: int, pageTitle: string, recordTitle: string, recordType: string, originUri: string, chatUri: string}>
      */
     public function recentChats(): array
     {
@@ -68,11 +70,34 @@ class PromptRenderer
                 'status' => (int)$task['status'],
                 'tstamp' => (int)$task['tstamp'],
                 'pageTitle' => (string)$task['pageTitle'],
+                ...$this->contextRecordLabels((string)($task['context_table'] ?? ''), (int)($task['context_uid'] ?? 0)),
                 'originUri' => $this->originUriResolver->resolve($task) ?? $chatUri,
                 'chatUri' => $chatUri,
             ];
         }
         return $chats;
+    }
+
+    /**
+     * Title and record type of a chat's context record, unless that is the
+     * page itself (already shown as the page title) or gone.
+     *
+     * @return array{recordTitle: string, recordType: string}
+     */
+    private function contextRecordLabels(string $table, int $uid): array
+    {
+        $empty = ['recordTitle' => '', 'recordType' => ''];
+        if ($table === '' || $table === 'pages' || $uid <= 0 || !isset($GLOBALS['TCA'][$table])) {
+            return $empty;
+        }
+        $record = BackendUtility::getRecordWSOL($table, $uid);
+        if (!is_array($record)) {
+            return $empty;
+        }
+        return [
+            'recordTitle' => BackendUtility::getRecordTitle($table, $record),
+            'recordType' => $GLOBALS['LANG']->sL($GLOBALS['TCA'][$table]['ctrl']['title'] ?? '') ?: $table,
+        ];
     }
 
     /**

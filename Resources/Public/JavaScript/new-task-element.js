@@ -193,7 +193,8 @@ let NewTaskElement = class extends LitElement {
                   <a class="hn-agent-recent-chats__origin" href=${chat.originUri}>
                     <span class="hn-agent-recent-chats__title">${chat.title}</span>
                     <span class="hn-agent-recent-chats__meta">
-                      ${chat.pageTitle} · ${dateFormat.format(new Date(chat.tstamp * 1e3))}
+                      ${chat.pageTitle}${chat.recordTitle ? html` › <span title=${chat.recordType}>${chat.recordTitle}</span>` : nothing}
+                      · ${dateFormat.format(new Date(chat.tstamp * 1e3))}
                     </span>
                   </a>
                   ${labelKey !== "" ? html`<span class="badge ${badgeClass}">${label(labelKey, "")}</span>` : nothing}

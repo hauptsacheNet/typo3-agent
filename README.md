@@ -127,7 +127,7 @@ The **AI Tasks** module offers:
 - An **overview of chats scoped to the current page** and of **chats on any subpage**.
 - An **individual chat view** that shows the full conversation together with the **associated workspace changes** — the records the agent touched in the current workspace.
 
-The prompt for a new chat is also shown as a collapsible card on top of the page module, the record list and the record editor. Below the prompt, the card lists the user's own **recent chats** on any page (at most 20), three at a time; **Show more** reveals three more, and the list itself can be collapsed. An entry leads back to where the chat was started — the page module, the record list or the record's edit form; the button next to it opens the chat itself.
+The prompt for a new chat is also shown as a collapsible card on top of the page module, the record list and the record editor. Below the prompt, the card lists the user's own **recent chats** on any page (at most 20), each with its page and, if it was about a record such as a content element, that record's title; three at a time; **Show more** reveals three more, and the list itself can be collapsed. An entry leads back to where the chat was started — the page module, the record list or the record's edit form; the button next to it opens the chat itself.
 
 ### Attachments & Multimodal
 

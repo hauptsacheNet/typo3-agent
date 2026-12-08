@@ -23,6 +23,9 @@ interface RecentChat {
   status: number;
   tstamp: number;
   pageTitle: string;
+  /** The context record if it is not the page itself (e.g. a content element), else empty. */
+  recordTitle: string;
+  recordType: string;
   /** Where the chat was started: page module, record list or a record's edit form. */
   originUri: string;
   chatUri: string;
@@ -252,7 +255,10 @@ export class NewTaskElement extends LitElement {
                   <a class="hn-agent-recent-chats__origin" href=${chat.originUri}>
                     <span class="hn-agent-recent-chats__title">${chat.title}</span>
                     <span class="hn-agent-recent-chats__meta">
-                      ${chat.pageTitle} · ${dateFormat.format(new Date(chat.tstamp * 1000))}
+                      ${chat.pageTitle}${chat.recordTitle
+                        ? html` › <span title=${chat.recordType}>${chat.recordTitle}</span>`
+                        : nothing}
+                      · ${dateFormat.format(new Date(chat.tstamp * 1000))}
                     </span>
                   </a>
                   ${labelKey !== '' ? html`<span class="badge ${badgeClass}">${label(labelKey, '')}</span>` : nothing}
