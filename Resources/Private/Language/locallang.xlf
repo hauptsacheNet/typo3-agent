@@ -90,6 +90,9 @@
             <trans-unit id="newTask.showMore" resname="newTask.showMore">
                 <source>Show more</source>
             </trans-unit>
+            <trans-unit id="newTask.openChat" resname="newTask.openChat">
+                <source>Open chat</source>
+            </trans-unit>
             <trans-unit id="newTask.card.title" resname="newTask.card.title">
                 <source>AI Agent</source>
             </trans-unit>

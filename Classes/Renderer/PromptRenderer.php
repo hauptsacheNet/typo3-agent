@@ -6,6 +6,7 @@ namespace Hn\Agent\Renderer;
 
 use Hn\Agent\Domain\AgentTaskRepository;
 use Hn\Agent\Service\AgentScratchStorage;
+use Hn\Agent\Service\TaskOriginUriResolver;
 use TYPO3\CMS\Backend\Configuration\BackendUserConfiguration;
 use TYPO3\CMS\Backend\Routing\UriBuilder;
 use TYPO3\CMS\Backend\Utility\BackendUtility;
@@ -35,6 +36,7 @@ class PromptRenderer
         private readonly AgentScratchStorage $scratchStorage,
         private readonly WorkspaceService $workspaceService,
         private readonly AgentTaskRepository $taskRepository,
+        private readonly TaskOriginUriResolver $originUriResolver,
     ) {}
 
     /**
@@ -42,7 +44,11 @@ class PromptRenderer
      * in the embedded prompt card. Only the user's own chats, also for
      * admins: it is "what was I working on", not an overview of all users.
      *
-     * @return list<array{uid: int, title: string, status: int, tstamp: int, pageTitle: string, uri: string}>
+     * `originUri` leads back to where the chat was started (page module,
+     * record list or a record's edit form); it falls back to the chat itself
+     * when that place is gone. `chatUri` opens the chat.
+     *
+     * @return list<array{uid: int, title: string, status: int, tstamp: int, pageTitle: string, originUri: string, chatUri: string}>
      */
     public function recentChats(): array
     {
@@ -52,16 +58,18 @@ class PromptRenderer
         }
         $chats = [];
         foreach ($this->taskRepository->findRecentTasksOfUser($userId, self::MAX_RECENT_CHATS) as $task) {
+            $chatUri = (string)$this->uriBuilder->buildUriFromRoute(
+                'web_typo3_agent_tasks.show',
+                ['task' => (int)$task['uid'], 'id' => (int)$task['pid']],
+            );
             $chats[] = [
                 'uid' => (int)$task['uid'],
                 'title' => (string)$task['title'],
                 'status' => (int)$task['status'],
                 'tstamp' => (int)$task['tstamp'],
                 'pageTitle' => (string)$task['pageTitle'],
-                'uri' => (string)$this->uriBuilder->buildUriFromRoute(
-                    'web_typo3_agent_tasks.show',
-                    ['task' => (int)$task['uid'], 'id' => (int)$task['pid']],
-                ),
+                'originUri' => $this->originUriResolver->resolve($task) ?? $chatUri,
+                'chatUri' => $chatUri,
             ];
         }
         return $chats;

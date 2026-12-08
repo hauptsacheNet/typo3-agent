@@ -115,6 +115,10 @@
                 <source>Show more</source>
                 <target>Mehr anzeigen</target>
             </trans-unit>
+            <trans-unit id="newTask.openChat" resname="newTask.openChat">
+                <source>Open chat</source>
+                <target>Chat öffnen</target>
+            </trans-unit>
             <trans-unit id="newTask.card.title" resname="newTask.card.title">
                 <source>AI Agent</source>
                 <target>KI-Agent</target>

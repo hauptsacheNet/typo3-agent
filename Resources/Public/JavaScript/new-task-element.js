@@ -187,16 +187,21 @@ let NewTaskElement = class extends LitElement {
           <div class="list-group hn-agent-recent-chats__list">
             ${chats.slice(0, this.recentChatsVisible).map((chat) => {
       const [badgeClass, labelKey] = STATUS_BADGES[chat.status] ?? ["badge-secondary", ""];
+      const openChat = label("newTask.openChat", "Open chat");
       return html`
-                <a class="list-group-item list-group-item-action hn-agent-recent-chats__item" href=${chat.uri}>
-                  <span class="hn-agent-recent-chats__text">
+                <div class="list-group-item list-group-item-action hn-agent-recent-chats__item">
+                  <a class="hn-agent-recent-chats__origin" href=${chat.originUri}>
                     <span class="hn-agent-recent-chats__title">${chat.title}</span>
                     <span class="hn-agent-recent-chats__meta">
                       ${chat.pageTitle} · ${dateFormat.format(new Date(chat.tstamp * 1e3))}
                     </span>
-                  </span>
+                  </a>
                   ${labelKey !== "" ? html`<span class="badge ${badgeClass}">${label(labelKey, "")}</span>` : nothing}
-                </a>
+                  <a class="btn btn-default btn-sm hn-agent-recent-chats__chat"
+                      href=${chat.chatUri} title=${openChat} aria-label=${openChat}>
+                    <typo3-backend-icon identifier="module-typo3-agent-tasks" size="small"></typo3-backend-icon>
+                  </a>
+                </div>
               `;
     })}
           </div>

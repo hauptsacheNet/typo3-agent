@@ -118,9 +118,12 @@ class PromptRendererTest extends FunctionalTestCase
 
         self::assertSame(['Newer chat on About', 'Older chat on Home'], array_column($chats, 'title'));
         self::assertSame(['About', 'Home'], array_column($chats, 'pageTitle'));
-        // The link opens the chat in the module, on the chat's own page.
-        self::assertStringContainsString('/typo3-agent-tasks/show', $chats[0]['uri']);
-        self::assertStringContainsString('id=2', $chats[0]['uri']);
+        // Without a recorded origin the entry leads to the page module of the chat's page …
+        self::assertStringContainsString('/module/web/layout', $chats[0]['originUri']);
+        self::assertStringContainsString('id=2', $chats[0]['originUri']);
+        // … and the chat button opens the chat itself.
+        self::assertStringContainsString('/typo3-agent-tasks/show', $chats[0]['chatUri']);
+        self::assertStringContainsString('task=', $chats[0]['chatUri']);
     }
 
     public function testRecentChatsOfAnAdminAreAlsoOnlyTheirOwnAndCapped(): void

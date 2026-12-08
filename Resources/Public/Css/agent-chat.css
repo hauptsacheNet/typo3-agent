@@ -280,11 +280,26 @@ hn-agent-new-task[embedded] {
         gap: .75rem;
     }
 
-    .hn-agent-recent-chats__text {
+    .hn-agent-recent-chats__origin {
         display: flex;
         flex-direction: column;
         flex: 1;
         min-width: 0;
+        color: inherit;
+        text-decoration: none;
+    }
+
+    .hn-agent-recent-chats__origin::after {
+        /* The whole row leads to the origin; the chat button stays on top. */
+        content: "";
+        position: absolute;
+        inset: 0;
+    }
+
+    .hn-agent-recent-chats__chat {
+        position: relative;
+        z-index: 1;
+        flex-shrink: 0;
     }
 
     .hn-agent-recent-chats__title,

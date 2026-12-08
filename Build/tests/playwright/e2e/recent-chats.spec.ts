@@ -65,9 +65,47 @@ test.describe('Recent chats in the prompt card', () => {
     await toggleAndStore(listToggle);
     await expect(items).toHaveCount(3);
 
-    // An entry opens the chat in the module.
-    await items.first().click();
+    // The chat button of an entry opens the chat itself.
+    await items.first().locator('.hn-agent-recent-chats__chat').click();
     await expect(agentModule.chatBubbles().filter({ hasText: 'Recent chat entry 4' }).first())
       .toBeVisible({ timeout: 15000 });
+  });
+
+  test('an entry leads back to where the chat was started', async ({ page, agentModule, shot }) => {
+    const frame = page.frameLocator('#typo3-contentIframe');
+    const cardToggle = frame.locator('hn-agent-new-task .hn-agent-card__toggle');
+    const items = frame.locator('hn-agent-new-task .hn-agent-recent-chats__item');
+
+    const openPageModule = async () => {
+      await page.goto(`${config.baseUrl}/typo3/module/web/layout?id=1`);
+      await page.waitForLoadState('networkidle');
+      await expect(cardToggle).toBeVisible();
+      if (await cardToggle.getAttribute('aria-expanded') === 'false') {
+        await cardToggle.click();
+      }
+    };
+
+    // Start a chat from the edit form of the content element on the page
+    // (uid 1, "Regular Text Element" from `typo3 setup`).
+    await page.goto(`${config.baseUrl}/typo3/record/edit?edit[tt_content][1]=edit`);
+    await expect(frame.locator('form[name="editform"]')).toBeVisible({ timeout: 15000 });
+    await expect(cardToggle).toBeVisible();
+    if (await cardToggle.getAttribute('aria-expanded') === 'false') {
+      await cardToggle.click();
+    }
+    await agentModule.createTask('Recent chat from the content element form');
+
+    // In the list, the entry leads back to that edit form, not into the chat.
+    await openPageModule();
+    await expect(items.first()).toContainText('Recent chat from the content element form');
+    await shot('recent-chat-from-content-element');
+    await items.first().locator('.hn-agent-recent-chats__origin').click();
+    await expect(frame.locator('form[name="editform"]')).toBeVisible({ timeout: 15000 });
+    await expect.poll(() => page.frames().some(
+      (f) => f.url().includes('/record/edit') && decodeURIComponent(f.url()).includes('edit[tt_content][1]=edit'),
+    )).toBe(true);
+    await page.waitForLoadState('networkidle');
+    await expect(cardToggle).toBeVisible();
+    await shot('origin-content-element-form');
   });
 });

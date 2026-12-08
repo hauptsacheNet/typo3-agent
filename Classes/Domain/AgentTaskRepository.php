@@ -84,15 +84,16 @@ class AgentTaskRepository
     }
 
     /**
-     * The most recently active tasks of one backend user, on any page.
+     * The most recently active tasks of one backend user, on any page,
+     * including where each was started (context record and return_url).
      *
-     * @return array<int, array{uid:int,pid:int,title:string,status:int,tstamp:int,crdate:int,cruser_id:int,pageTitle:string}>
+     * @return array<int, array{uid:int,pid:int,title:string,status:int,tstamp:int,crdate:int,cruser_id:int,context_table:string,context_uid:int,return_url:string,pageTitle:string}>
      */
     public function findRecentTasksOfUser(int $userId, int $limit): array
     {
         $qb = $this->connectionPool->getQueryBuilderForTable(self::TABLE);
         $tasks = $qb
-            ->select('uid', 'pid', 'title', 'status', 'tstamp', 'crdate', 'cruser_id')
+            ->select('uid', 'pid', 'title', 'status', 'tstamp', 'crdate', 'cruser_id', 'context_table', 'context_uid', 'return_url')
             ->from(self::TABLE)
             ->where($qb->expr()->eq('cruser_id', $qb->createNamedParameter($userId, ParameterType::INTEGER)))
             ->orderBy('tstamp', 'DESC')
