@@ -93,13 +93,15 @@ test.describe('Recent chats in the prompt card', () => {
     if (await cardToggle.getAttribute('aria-expanded') === 'false') {
       await cardToggle.click();
     }
+    // Its headline, as other tests may have changed it in the workspace.
+    const elementTitle = await frame.getByRole('textbox', { name: 'Header', exact: true }).inputValue();
     await agentModule.createTask('Recent chat from the content element form');
 
     // In the list, the entry leads back to that edit form, not into the chat.
     await openPageModule();
     await expect(items.first()).toContainText('Recent chat from the content element form');
     // Next to the page, the entry names the content element it was about.
-    await expect(items.first().locator('.hn-agent-recent-chats__meta')).toContainText('Home › Welcome to your default website');
+    await expect(items.first().locator('.hn-agent-recent-chats__meta')).toContainText(`Home › ${elementTitle}`);
     await shot('recent-chat-from-content-element');
     await items.first().locator('.hn-agent-recent-chats__origin').click();
     await expect(frame.locator('form[name="editform"]')).toBeVisible({ timeout: 15000 });

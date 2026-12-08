@@ -49,6 +49,9 @@ let ChatElement = class extends LitElement {
     // AbortError and exits cleanly. PHP-side, the disconnect is picked up by
     // SseStream's connection_aborted() check on the next flush.
     this.abortController = null;
+    // Number of tracked changes when the current turn started; the
+    // `hn-agent-turn-end` event reports how many the turn added.
+    this.changesAtTurnStart = 0;
     this.composerRef = createRef();
     this.messagesContainerRef = createRef();
     this.latestUserBubbleRef = createRef();
@@ -487,10 +490,15 @@ let ChatElement = class extends LitElement {
   }
   finishSend() {
     this.loading = false;
-    if (this.errorMessage === "") {
+    const failed = this.errorMessage !== "";
+    if (!failed) {
       this.lastSubmission = null;
     }
     this.composerRef.value?.focus();
+    this.dispatchEvent(new CustomEvent("hn-agent-turn-end", {
+      bubbles: true,
+      detail: { changes: this.changes.length - this.changesAtTurnStart, failed }
+    }));
   }
   appendAttachments(formData, attachments) {
     if (attachments.length === 0) return;
@@ -511,6 +519,7 @@ let ChatElement = class extends LitElement {
   // -- Network: streaming (SSE) ----------------------------------------------
   async sendStreaming(message, attachments = []) {
     this.abortController = new AbortController();
+    this.changesAtTurnStart = this.changes.length;
     try {
       const formData = new FormData();
       formData.append("message", message);

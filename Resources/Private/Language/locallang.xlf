@@ -93,6 +93,21 @@
             <trans-unit id="newTask.openChat" resname="newTask.openChat">
                 <source>Open chat</source>
             </trans-unit>
+            <trans-unit id="newTask.newChat" resname="newTask.newChat">
+                <source>New chat</source>
+            </trans-unit>
+            <trans-unit id="newTask.openInModule" resname="newTask.openInModule">
+                <source>Open in chat module</source>
+            </trans-unit>
+            <trans-unit id="newTask.reloadNotice" resname="newTask.reloadNotice">
+                <source>The agent changed content. Reload the view to see it.</source>
+            </trans-unit>
+            <trans-unit id="newTask.reloadNotice.unsaved" resname="newTask.reloadNotice.unsaved">
+                <source>Your unsaved changes in the form will be lost.</source>
+            </trans-unit>
+            <trans-unit id="newTask.reload" resname="newTask.reload">
+                <source>Reload view</source>
+            </trans-unit>
             <trans-unit id="newTask.card.title" resname="newTask.card.title">
                 <source>AI Agent</source>
             </trans-unit>

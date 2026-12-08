@@ -9,6 +9,8 @@ function autoInsert() {
   }
   const el = document.createElement("hn-agent-new-task");
   el.setAttribute("action-uri", settings.newTaskUri);
+  el.setAttribute("inline-chat-uri", settings.inlineChatUri ?? "");
+  el.setAttribute("page-id", String(settings.pageId ?? 0));
   el.setAttribute("table", settings.table ?? "");
   el.setAttribute("uid", settings.uid ?? "0");
   el.setAttribute("placeholder", settings.placeholder ?? "");

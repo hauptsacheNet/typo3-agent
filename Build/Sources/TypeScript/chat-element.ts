@@ -122,6 +122,10 @@ export class ChatElement extends LitElement {
     // SseStream's connection_aborted() check on the next flush.
     private abortController: AbortController | null = null;
 
+    // Number of tracked changes when the current turn started; the
+    // `hn-agent-turn-end` event reports how many the turn added.
+    private changesAtTurnStart = 0;
+
     private composerRef: Ref<MessageComposerElement> = createRef();
     private messagesContainerRef: Ref<HTMLElement> = createRef();
     private latestUserBubbleRef: Ref<HTMLElement> = createRef();
@@ -642,10 +646,17 @@ export class ChatElement extends LitElement {
 
     private finishSend(): void {
         this.loading = false;
-        if (this.errorMessage === '') {
+        const failed = this.errorMessage !== '';
+        if (!failed) {
             this.lastSubmission = null;
         }
         this.composerRef.value?.focus();
+        // Lets a host react to the turn, e.g. the prompt card reloading the
+        // module below it to show what the agent changed.
+        this.dispatchEvent(new CustomEvent('hn-agent-turn-end', {
+            bubbles: true,
+            detail: {changes: this.changes.length - this.changesAtTurnStart, failed},
+        }));
     }
 
     private appendAttachments(formData: FormData, attachments: Attachment[]): void {
@@ -675,6 +686,7 @@ export class ChatElement extends LitElement {
 
     private async sendStreaming(message: string, attachments: Attachment[] = []): Promise<void> {
         this.abortController = new AbortController();
+        this.changesAtTurnStart = this.changes.length;
         try {
             const formData = new FormData();
             formData.append('message', message);

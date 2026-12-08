@@ -129,6 +129,8 @@ The **AI Tasks** module offers:
 
 The prompt for a new chat is also shown as a collapsible card on top of the page module, the record list and the record editor. Below the prompt, the card lists the user's own **recent chats** on any page (at most 20), each with its page and, if it was about a record such as a content element, that record's title; three at a time; **Show more** reveals three more, and the list itself can be collapsed. An entry leads back to where the chat was started — the page module, the record list or the record's edit form; the button next to it opens the chat itself.
 
+A chat started from this card runs right in the card: the user stays on the page and can write follow-up messages there. When a turn changed content, the module below reloads to show it and the card reopens the chat (kept per browser tab, only on the same page or record). If the record editor holds unsaved input, or the turn failed, the card offers the reload instead of doing it. **New chat** empties the card; **Open in chat module** shows the chat with its workspace changes. Leaving the page does not stop the agent — it finishes on the server, and the chat stays reachable via the recent chats.
+
 ### Attachments & Multimodal
 
 Files can be dragged onto the composer or picked via the file browser. The chat UI pre-flights each attachment against an allowlist and size cap so users see up-front whether a file will be embedded as content for the LLM or only referenced by metadata.

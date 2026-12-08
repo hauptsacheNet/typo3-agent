@@ -233,6 +233,14 @@ class PromptRenderer
         $this->registerUploadContext($pageId, $tableName);
 
         $this->pageRenderer->addInlineSetting('Agent', 'newTaskUri', $actionUri);
+        // The card runs new chats in place and reopens them from here after
+        // the page reloaded to show the agent's changes.
+        $this->pageRenderer->addInlineSetting(
+            'Agent',
+            'inlineChatUri',
+            (string)$this->uriBuilder->buildUriFromRoute('web_typo3_agent_tasks.inlineChat', ['id' => $pageId]),
+        );
+        $this->pageRenderer->addInlineSetting('Agent', 'pageId', $pageId);
         $this->pageRenderer->addInlineSetting('Agent', 'table', $tableName);
         $this->pageRenderer->addInlineSetting('Agent', 'uid', (string)$uid);
         $this->pageRenderer->addInlineSetting('Agent', 'placeholder', $placeholder);
