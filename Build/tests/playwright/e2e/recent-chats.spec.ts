@@ -71,7 +71,7 @@ test.describe('Recent chats in the prompt card', () => {
       .toBeVisible({ timeout: 15000 });
   });
 
-  test('an entry leads back to where the chat was started', async ({ page, agentModule, shot }) => {
+  test('an entry leads back to where the chat was started and opens it there', async ({ page, agentModule, shot }) => {
     const frame = page.frameLocator('#typo3-contentIframe');
     const cardToggle = frame.locator('hn-agent-new-task .hn-agent-card__toggle');
     const items = frame.locator('hn-agent-new-task .hn-agent-recent-chats__item');
@@ -110,6 +110,12 @@ test.describe('Recent chats in the prompt card', () => {
     )).toBe(true);
     await page.waitForLoadState('networkidle');
     await expect(cardToggle).toBeVisible();
+    // ...where the card opens the chat itself.
+    await expect(frame.locator('hn-agent-new-task .hn-agent-inline-chat__title'))
+      .toHaveText('Recent chat from the content element form', { timeout: 15000 });
+    await expect(frame.locator('hn-agent-new-task hn-agent-chat hn-agent-chat-bubble', {
+      hasText: 'You said: Recent chat from the content element form',
+    })).toBeVisible();
     await shot('origin-content-element-form');
   });
 });

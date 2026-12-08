@@ -56,9 +56,18 @@ const OPEN_CHAT_STORAGE_KEY = 'hn-agent.inlineChat';
 
 interface StoredChat {
   task: number;
-  /** See NewTaskElement.chatContext: the chat only reopens where it was started. */
+  /**
+   * See NewTaskElement.chatContext: the chat only reopens where it was
+   * started. Empty while an entry of the recent chats leads to its origin:
+   * the card loaded there adopts the chat.
+   */
   context: string;
+  /** For an empty context: when the entry was clicked. */
+  requestedAt?: number;
 }
+
+/** How long a clicked recent chat waits for the card at its origin. */
+const REQUESTED_CHAT_TTL_MS = 60_000;
 
 /** Same cap as PromptRenderer::MAX_RECENT_CHATS. */
 const RECENT_CHATS_LIMIT = 20;
@@ -121,8 +130,8 @@ export class NewTaskElement extends LitElement {
   @state() private chat: InlineChat | null = null;
   /** Reopening the stored chat after a reload. */
   @state() private restoring = false;
-  /** The agent changed content, but the module is not reloaded on its own. */
-  @state() private reloadNotice: '' | 'failed' | 'unsaved' = '';
+  /** The agent changed content: a notice offers to reload the module below. */
+  @state() private reloadNotice: '' | 'changes' | 'unsaved' = '';
 
   private get runsInline(): boolean {
     return this.embedded && this.inlineChatUri !== '';
@@ -240,7 +249,9 @@ export class NewTaskElement extends LitElement {
     if (!stored?.task) {
       return;
     }
-    if (stored.context !== this.chatContext) {
+    const requested = stored.context === ''
+      && Date.now() - (stored.requestedAt ?? 0) < REQUESTED_CHAT_TTL_MS;
+    if (!requested && stored.context !== this.chatContext) {
       // Another page or record: the card starts empty again.
       this.forgetChat();
       return;
@@ -263,6 +274,23 @@ export class NewTaskElement extends LitElement {
     }
   }
 
+  /**
+   * An entry of the recent chats leads to where the chat was started; the
+   * card there opens the chat (see restoreChat()).
+   */
+  private openChatAtOrigin(e: MouseEvent, chat: RecentChat): void {
+    // Opened in another tab or window: this tab does not navigate.
+    if (!this.runsInline || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+      return;
+    }
+    const stored: StoredChat = {task: chat.uid, context: '', requestedAt: Date.now()};
+    try {
+      sessionStorage.setItem(OPEN_CHAT_STORAGE_KEY, JSON.stringify(stored));
+    } catch {
+      // Storage unavailable: the origin opens without the chat.
+    }
+  }
+
   private forgetChat(): void {
     try {
       sessionStorage.removeItem(OPEN_CHAT_STORAGE_KEY);
@@ -282,22 +310,16 @@ export class NewTaskElement extends LitElement {
   }
 
   /**
-   * After a turn that changed content the module below is reloaded so it
-   * shows the result; the card reopens the chat afterwards. Not when the
-   * turn failed (the error would be lost) or FormEngine holds unsaved input:
-   * then a notice offers the reload.
+   * After a turn that changed content the module below still shows the old
+   * state: a notice offers to reload it (the card reopens the chat then).
+   * The user reloads when it suits them; it also warns when FormEngine holds
+   * unsaved input that the reload would discard.
    */
   private onTurnEnd(e: CustomEvent<{changes: number; failed: boolean}>): void {
     if (e.detail.changes <= 0) {
       return;
     }
-    if (e.detail.failed) {
-      this.reloadNotice = 'failed';
-    } else if (this.hasUnsavedFormChanges()) {
-      this.reloadNotice = 'unsaved';
-    } else {
-      this.reloadModule();
-    }
+    this.reloadNotice = this.hasUnsavedFormChanges() ? 'unsaved' : 'changes';
   }
 
   /** Same check as FormEngine.hasChange(). */
@@ -452,7 +474,8 @@ export class NewTaskElement extends LitElement {
               const openChat = label('newTask.openChat', 'Open chat');
               return html`
                 <div class="list-group-item list-group-item-action hn-agent-recent-chats__item">
-                  <a class="hn-agent-recent-chats__origin" href=${chat.originUri}>
+                  <a class="hn-agent-recent-chats__origin" href=${chat.originUri}
+                      @click=${(e: MouseEvent) => this.openChatAtOrigin(e, chat)}>
                     <span class="hn-agent-recent-chats__title">${chat.title}</span>
                     <span class="hn-agent-recent-chats__meta">
                       ${chat.pageTitle}${chat.recordTitle

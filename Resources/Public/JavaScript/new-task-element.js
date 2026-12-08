@@ -25,6 +25,7 @@ function label(key, fallback, ...args) {
   return text;
 }
 const OPEN_CHAT_STORAGE_KEY = "hn-agent.inlineChat";
+const REQUESTED_CHAT_TTL_MS = 6e4;
 const RECENT_CHATS_LIMIT = 20;
 const RECENT_CHATS_PAGE_SIZE = 3;
 const STATUS_BADGES = {
@@ -166,7 +167,8 @@ let NewTaskElement = class extends LitElement {
     if (!stored?.task) {
       return;
     }
-    if (stored.context !== this.chatContext) {
+    const requested = stored.context === "" && Date.now() - (stored.requestedAt ?? 0) < REQUESTED_CHAT_TTL_MS;
+    if (!requested && stored.context !== this.chatContext) {
       this.forgetChat();
       return;
     }
@@ -186,6 +188,20 @@ let NewTaskElement = class extends LitElement {
       this.restoring = false;
     }
   }
+  /**
+   * An entry of the recent chats leads to where the chat was started; the
+   * card there opens the chat (see restoreChat()).
+   */
+  openChatAtOrigin(e, chat) {
+    if (!this.runsInline || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+      return;
+    }
+    const stored = { task: chat.uid, context: "", requestedAt: Date.now() };
+    try {
+      sessionStorage.setItem(OPEN_CHAT_STORAGE_KEY, JSON.stringify(stored));
+    } catch {
+    }
+  }
   forgetChat() {
     try {
       sessionStorage.removeItem(OPEN_CHAT_STORAGE_KEY);
@@ -202,22 +218,16 @@ let NewTaskElement = class extends LitElement {
     });
   }
   /**
-   * After a turn that changed content the module below is reloaded so it
-   * shows the result; the card reopens the chat afterwards. Not when the
-   * turn failed (the error would be lost) or FormEngine holds unsaved input:
-   * then a notice offers the reload.
+   * After a turn that changed content the module below still shows the old
+   * state: a notice offers to reload it (the card reopens the chat then).
+   * The user reloads when it suits them; it also warns when FormEngine holds
+   * unsaved input that the reload would discard.
    */
   onTurnEnd(e) {
     if (e.detail.changes <= 0) {
       return;
     }
-    if (e.detail.failed) {
-      this.reloadNotice = "failed";
-    } else if (this.hasUnsavedFormChanges()) {
-      this.reloadNotice = "unsaved";
-    } else {
-      this.reloadModule();
-    }
+    this.reloadNotice = this.hasUnsavedFormChanges() ? "unsaved" : "changes";
   }
   /** Same check as FormEngine.hasChange(). */
   hasUnsavedFormChanges() {
@@ -339,7 +349,8 @@ let NewTaskElement = class extends LitElement {
       const openChat = label("newTask.openChat", "Open chat");
       return html`
                 <div class="list-group-item list-group-item-action hn-agent-recent-chats__item">
-                  <a class="hn-agent-recent-chats__origin" href=${chat.originUri}>
+                  <a class="hn-agent-recent-chats__origin" href=${chat.originUri}
+                      @click=${(e) => this.openChatAtOrigin(e, chat)}>
                     <span class="hn-agent-recent-chats__title">${chat.title}</span>
                     <span class="hn-agent-recent-chats__meta">
                       ${chat.pageTitle}${chat.recordTitle ? html` › <span title=${chat.recordType}>${chat.recordTitle}</span>` : nothing}

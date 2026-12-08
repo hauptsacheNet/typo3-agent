@@ -5,9 +5,9 @@ import config from '../config';
 /**
  * A chat started in the prompt card above the Page module, List module or
  * FormEngine runs in place in the card (Build/Sources/TypeScript/new-task-element.ts):
- * the user stays on the page. After a turn that changed content the module
- * reloads to show it and the card reopens the chat; with unsaved input in
- * FormEngine a notice offers the reload instead.
+ * the user stays on the page. After a turn that changed content a notice
+ * offers to reload the module, and the card reopens the chat after the
+ * reload; with unsaved input in FormEngine the notice warns about it.
  */
 
 const contentFrame = (page: Page): FrameLocator => page.frameLocator('#typo3-contentIframe');
@@ -75,7 +75,7 @@ test.describe('Chat in the prompt card', () => {
     await expect(card.locator('hn-agent-chat')).toHaveCount(0);
   });
 
-  test('after the agent changed content the page reloads and the chat reopens', async ({ page, shot }) => {
+  test('after the agent changed content the user can reload the page and the chat reopens', async ({ page, shot }) => {
     const frame = contentFrame(page);
     const card = frame.locator('hn-agent-new-task');
     const headline = `Inline headline ${Date.now()}`;
@@ -84,14 +84,25 @@ test.describe('Chat in the prompt card', () => {
     await markModuleDocument(page);
     await startChatInCard(page, `Change the headline E2E-WRITE "${headline}"`);
 
-    // The module reloaded (the mark is gone) and shows the agent's change...
-    await expect(frame.locator('body[data-e2e-not-reloaded]')).toHaveCount(0, { timeout: 20000 });
+    // Nothing reloads on its own: a notice offers it.
+    const notice = card.locator('.hn-agent-inline-chat__notice');
+    await expect(notice).toBeVisible({ timeout: 20000 });
+    await expect(notice).toContainText('The agent changed content');
+    await expect(notice).not.toContainText('unsaved');
+    await expect(card.locator('hn-agent-chat hn-agent-chat-bubble', { hasText: 'FAKE-LLM-WRITE-DONE' })).toBeVisible();
+    await expect(frame.locator('body[data-e2e-not-reloaded]')).toHaveCount(1);
+    await shot('reload-notice-in-page-module');
+
+    // Reloading shows the agent's change...
+    await notice.getByRole('button', { name: 'Reload view' }).click();
+    await expect(frame.locator('body[data-e2e-not-reloaded]')).toHaveCount(0, { timeout: 15000 });
     await expect(frame.locator('.t3js-module-body > :not(hn-agent-new-task)').getByText(headline).first())
       .toBeVisible({ timeout: 15000 });
-    // ...and the card reopened the chat with its whole conversation.
+    // ...and the card reopened the chat with its whole conversation, without the notice.
     await expect(card.locator('hn-agent-chat hn-agent-chat-bubble', { hasText: 'FAKE-LLM-WRITE-DONE' }))
       .toBeVisible({ timeout: 15000 });
     await expect(card.locator('hn-agent-chat hn-agent-chat-bubble', { hasText: headline }).first()).toBeVisible();
+    await expect(card.locator('.hn-agent-inline-chat__notice')).toHaveCount(0);
     await shot('page-module-reloaded-with-chat');
 
     // Follow-up messages go on in the card.
@@ -110,7 +121,7 @@ test.describe('Chat in the prompt card', () => {
     await expect(card.locator('hn-agent-message-composer textarea')).toBeVisible();
   });
 
-  test('with unsaved input in the edit form a notice offers the reload', async ({ page, shot }) => {
+  test('with unsaved input in the edit form the notice warns before the reload', async ({ page, shot }) => {
     const frame = contentFrame(page);
     const card = frame.locator('hn-agent-new-task');
     const headline = `Form headline ${Date.now()}`;
