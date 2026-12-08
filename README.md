@@ -54,7 +54,7 @@ The agent refuses to work in the Live workspace, because changes there would be 
 
 ### 5. Start your first chat
 
-1. Open **AI Tasks** (German: *KI-Aufgaben*). It sits in the **Web** module group in TYPO3 13 and in **Content** in TYPO3 14.
+1. Open **AI Agent › Tasks** (German: *KI-Agent › Aufgaben*). **AI Agent** is a module group of its own in the module menu.
 2. Select a page in the page tree — it becomes the context of the chat.
 3. Type a task, for example *"Summarize the content of this page in three bullet points"*, and send it.
 
@@ -66,7 +66,8 @@ Admins can use the agent right away. For editors, grant the following in **Backe
 
 | What | Where | Why |
 |------|-------|-----|
-| Module **AI Tasks** | *Module Permissions* | Opens the chat module |
+| Module **AI Agent › Tasks** | *Module Permissions* | Opens the chat module |
+| Module **AI Agent › Instructions** (optional) | *Module Permissions* | Shows the [agent instructions](#agent-instructions) |
 | Workspace membership | Workspace record → *Members* | Chats can only be started inside a workspace |
 | Page and table permissions | *DB Mounts*, *Tables (modify)*, page permissions | The agent can only read and change what the editor may read and change |
 | **File list** / Media module | *Module Permissions* | Needed to upload attachments in the chat (see [Attachments](#attachments--multimodal)) |
@@ -121,11 +122,12 @@ Prompts, the content of the pages and records the agent reads, and attached file
 
 ### Backend chat module
 
-The **AI Tasks** module offers:
+The **AI Agent** module group has two submodules:
 
-- An **overview of the agent instructions** that shape the assistant's behavior (see [Agent instructions](#agent-instructions)).
-- An **overview of chats scoped to the current page** and of **chats on any subpage**.
-- An **individual chat view** that shows the full conversation together with the **associated workspace changes** — the records the agent touched in the current workspace.
+- **Tasks** — the chat module with the page tree:
+  - An **overview of chats scoped to the current page** and of **chats on any subpage**.
+  - An **individual chat view** that shows the full conversation together with the **associated workspace changes** — the records the agent touched in the current workspace.
+- **Instructions** — the [agent instructions](#agent-instructions) that shape the assistant's behavior.
 
 ### Attachments & Multimodal
 
@@ -190,11 +192,13 @@ via the standard access mechanism:
 3. Give the group access to the SysFolder that holds the records (DB mounts /
    page permissions).
 
-Groups without modify rights can still *read* the instructions, so they remain
-visible in the List module and in the chat info panel.
+Groups without modify rights can still *read* the instructions in the
+Instructions module (if granted) and in the List module.
 
-**Viewing:** the instructions appear in a collapsible panel at the top of the AI
-chat (both the chat list and individual chats), and — like any record — in the
+**Viewing:** the instructions have their own submodule **AI Agent ›
+Instructions**, which lists them and — with modify rights on the table — offers
+create, edit and delete actions. Grant the module via *Module Permissions* to the
+groups that should see it. Like any record they are also visible in the
 **List module**.
 
 
