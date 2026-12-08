@@ -336,7 +336,7 @@ let NewTaskElement = class extends LitElement {
     }
   }
   renderRecentChats() {
-    const chats = (Array.isArray(this.recentChats) ? this.recentChats : []).slice(0, RECENT_CHATS_LIMIT);
+    const chats = (Array.isArray(this.recentChats) ? this.recentChats : []).filter((chat) => chat.uid !== this.chat?.uid).slice(0, RECENT_CHATS_LIMIT);
     if (chats.length === 0) {
       return nothing;
     }

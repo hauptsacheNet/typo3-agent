@@ -62,20 +62,23 @@ test.describe('Chat in the prompt card', () => {
     await expect(card.locator('.hn-agent-inline-chat__title')).toHaveText('Inline chat without changes');
     await expect(card.getByRole('link', { name: 'Open in chat module' }))
       .toHaveAttribute('href', /typo3-agent-tasks/);
-    // The list of recent chats picked up the new chat, with its final status.
+    // The chat open in the card is not listed among the recent chats...
     const listToggle = card.locator('.hn-agent-recent-chats__toggle');
     if (await listToggle.getAttribute('aria-expanded') === 'false') {
       await listToggle.click();
     }
-    const newest = card.locator('.hn-agent-recent-chats__item').first();
-    await expect(newest).toContainText('Inline chat without changes');
-    await expect(newest.locator('.badge')).toHaveText('Ended');
+    const recentItems = card.locator('.hn-agent-recent-chats__item');
+    await expect(recentItems.first()).toBeVisible();
+    await expect(recentItems.filter({ hasText: 'Inline chat without changes' })).toHaveCount(0);
     await shot('chat-in-page-module');
 
     // "New chat" brings the composer back.
     await card.getByRole('button', { name: 'New chat' }).click();
     await expect(card.locator('hn-agent-chat')).toHaveCount(0);
     await expect(card.locator('hn-agent-message-composer textarea')).toBeFocused();
+    // ...and then it heads the list (refreshed without a reload), with its final status.
+    await expect(recentItems.first()).toContainText('Inline chat without changes');
+    await expect(recentItems.first().locator('.badge')).toHaveText('Ended');
 
     // ...and the closed chat does not come back on the next visit.
     await openPageModule(page);
