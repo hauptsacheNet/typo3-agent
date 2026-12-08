@@ -10,7 +10,17 @@ var __decorateClass = (decorators, target, key, kind) => {
 };
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { createRef, ref } from "lit/directives/ref.js";
+import { Collapse } from "bootstrap";
+import Persistent from "@typo3/backend/storage/persistent.js";
 import "@hn/agent/message-composer.js";
+function label(key, fallback, ...args) {
+  let text = TYPO3?.lang?.[key] ?? fallback;
+  for (const arg of args) {
+    text = text.replace("%s", arg);
+  }
+  return text;
+}
 let NewTaskElement = class extends LitElement {
   constructor() {
     super(...arguments);
@@ -21,8 +31,13 @@ let NewTaskElement = class extends LitElement {
     this.returnUrl = "";
     this.workspaceId = 0;
     this.workspaceTitle = "";
+    this.embedded = false;
+    this.contextTitle = "";
+    this.collapsed = false;
+    this.collapsedStorageKey = "";
     this.submitting = false;
     this.errorMessage = "";
+    this.cardBodyRef = createRef();
   }
   // No Shadow DOM — use TYPO3 backend Bootstrap CSS
   createRenderRoot() {
@@ -62,13 +77,72 @@ let NewTaskElement = class extends LitElement {
       this.submitting = false;
     }
   }
+  /**
+   * Animated toggle the same way the TYPO3 core does it (module menu):
+   * Bootstrap's Collapse, with the state kept in the backend user's settings.
+   */
+  toggleCollapsed() {
+    const body = this.cardBodyRef.value;
+    if (!body || body.classList.contains("collapsing")) {
+      return;
+    }
+    const collapse = Collapse.getOrCreateInstance(body, { toggle: false });
+    this.collapsed = !this.collapsed;
+    if (this.collapsed) {
+      collapse.hide();
+    } else {
+      body.addEventListener("shown.bs.collapse", () => {
+        this.querySelector("hn-agent-message-composer textarea")?.focus();
+      }, { once: true });
+      collapse.show();
+    }
+    if (this.collapsedStorageKey) {
+      Persistent.set(this.collapsedStorageKey, this.collapsed ? "1" : "0").catch((err) => console.warn("Could not store agent prompt state", err));
+    }
+  }
   render() {
     if (!this.actionUri) {
       return nothing;
     }
-    if (this.isLive) {
-      return this.renderLiveCallout();
+    const content = this.isLive ? this.renderLiveCallout() : this.renderComposer();
+    return this.embedded ? this.renderCard(content) : content;
+  }
+  renderCard(content) {
+    const toggleLabel = this.collapsed ? label("newTask.card.expand", "Show AI agent") : label("newTask.card.collapse", "Hide AI agent");
+    this.cardBodyClass ??= this.collapsed ? "collapse" : "collapse show";
+    return html`
+      <section class="hn-agent-card">
+        <div class="hn-agent-card__header" @click=${this.toggleCollapsed}>
+          <typo3-backend-icon identifier="module-typo3-agent-tasks" size="medium"></typo3-backend-icon>
+          <div class="hn-agent-card__heading">
+            <div class="hn-agent-card__title">${label("newTask.card.title", "AI Agent")}</div>
+            <div class="hn-agent-card__context">${this.renderContextLine()}</div>
+          </div>
+          <button type="button"
+                  class="btn btn-default btn-sm hn-agent-card__toggle"
+                  aria-expanded=${this.collapsed ? "false" : "true"}
+                  aria-controls="hn-agent-card-body"
+                  title=${toggleLabel}
+                  aria-label=${toggleLabel}>
+            <typo3-backend-icon
+                identifier=${this.collapsed ? "actions-view-list-expand" : "actions-view-list-collapse"}
+                size="small"></typo3-backend-icon>
+          </button>
+        </div>
+        <div id="hn-agent-card-body" class=${this.cardBodyClass} ${ref(this.cardBodyRef)}>
+          <div class="hn-agent-card__body">${content}</div>
+        </div>
+      </section>
+    `;
+  }
+  renderContextLine() {
+    const workspace = this.isLive ? label("workspace.live", "Live") : this.workspaceTitle;
+    if (this.contextTitle === "") {
+      return label("workspace.writingTo", "Writing in workspace: %s", workspace);
     }
+    return label("newTask.card.context", 'Works on: %s \xB7 Workspace "%s"', this.contextTitle, workspace);
+  }
+  renderComposer() {
     return html`
       <div>
         ${this.errorMessage ? html`<div class="alert alert-danger">${this.errorMessage}</div>` : nothing}
@@ -118,6 +192,18 @@ __decorateClass([
 __decorateClass([
   property({ attribute: "workspace-title" })
 ], NewTaskElement.prototype, "workspaceTitle", 2);
+__decorateClass([
+  property({ type: Boolean })
+], NewTaskElement.prototype, "embedded", 2);
+__decorateClass([
+  property({ attribute: "context-title" })
+], NewTaskElement.prototype, "contextTitle", 2);
+__decorateClass([
+  property({ type: Boolean })
+], NewTaskElement.prototype, "collapsed", 2);
+__decorateClass([
+  property({ attribute: "collapsed-storage-key" })
+], NewTaskElement.prototype, "collapsedStorageKey", 2);
 __decorateClass([
   state()
 ], NewTaskElement.prototype, "submitting", 2);

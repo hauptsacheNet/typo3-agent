@@ -29,6 +29,6 @@ final class RecordListProvider
         $languageService = $GLOBALS['LANG'];
         $placeholder = sprintf($languageService->sL('LLL:EXT:agent/Resources/Private/Language/locallang.xlf:placeholder.page'), $pageTitle);
 
-        $this->promptRenderer->registerSettings($pageId, $placeholder, $tableName);
+        $this->promptRenderer->registerSettings($pageId, $placeholder, $tableName, 0, (string)$pageTitle);
     }
 }

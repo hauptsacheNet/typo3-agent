@@ -15,6 +15,12 @@ function autoInsert() {
   el.setAttribute("return-url", window.location.href);
   el.setAttribute("workspace-id", settings.workspaceId ?? "0");
   el.setAttribute("workspace-title", settings.workspaceTitle ?? "");
+  el.setAttribute("embedded", "");
+  el.setAttribute("context-title", settings.contextTitle ?? "");
+  el.setAttribute("collapsed-storage-key", settings.collapsedStorageKey ?? "");
+  if (settings.collapsed) {
+    el.setAttribute("collapsed", "");
+  }
   const target = document.querySelector(".t3js-module-body");
   if (target) {
     target.insertBefore(el, target.firstChild);

@@ -107,6 +107,22 @@
                 <source>Task for %s</source>
                 <target>Aufgabe zu %s</target>
             </trans-unit>
+            <trans-unit id="newTask.card.title" resname="newTask.card.title">
+                <source>AI Agent</source>
+                <target>KI-Agent</target>
+            </trans-unit>
+            <trans-unit id="newTask.card.context" resname="newTask.card.context">
+                <source>Works on: %s · Workspace "%s"</source>
+                <target>Arbeitet auf: %s · Workspace „%s“</target>
+            </trans-unit>
+            <trans-unit id="newTask.card.collapse" resname="newTask.card.collapse">
+                <source>Hide AI agent</source>
+                <target>KI-Agent einklappen</target>
+            </trans-unit>
+            <trans-unit id="newTask.card.expand" resname="newTask.card.expand">
+                <source>Show AI agent</source>
+                <target>KI-Agent ausklappen</target>
+            </trans-unit>
             <trans-unit id="workspace.label" resname="workspace.label">
                 <source>Workspace</source>
                 <target>Workspace</target>

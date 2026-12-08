@@ -53,6 +53,6 @@ final class FormEngineProvider
         $tableLabel = $GLOBALS['LANG']->sL($GLOBALS['TCA'][$table]['ctrl']['title'] ?? '') ?: $table;
         $placeholder = sprintf($GLOBALS['LANG']->sL('LLL:EXT:agent/Resources/Private/Language/locallang.xlf:placeholder.record'), $recordTitle, $tableLabel);
 
-        $this->promptRenderer->registerSettings($pageId, $placeholder, $table, $uid);
+        $this->promptRenderer->registerSettings($pageId, $placeholder, $table, $uid, sprintf('%s (%s)', $recordTitle, $tableLabel));
     }
 }
