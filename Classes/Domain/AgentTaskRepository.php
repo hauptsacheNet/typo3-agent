@@ -74,12 +74,41 @@ class AgentTaskRepository
                 $qb->expr()->in('pid', $qb->createNamedParameter($pageIds, \Doctrine\DBAL\ArrayParameterType::INTEGER)),
             )
             ->orderBy('tstamp', 'DESC')
+            // Tasks touched in the same second: newest first, deterministically.
+            ->addOrderBy('uid', 'DESC')
             ->setMaxResults($limit);
         if ($userId !== null) {
             $qb->andWhere($qb->expr()->eq('cruser_id', $qb->createNamedParameter($userId, ParameterType::INTEGER)));
         }
-        $tasks = $qb->executeQuery()->fetchAllAssociative();
+        return $this->addPageTitles($qb->executeQuery()->fetchAllAssociative());
+    }
 
+    /**
+     * The most recently active tasks of one backend user, on any page.
+     *
+     * @return array<int, array{uid:int,pid:int,title:string,status:int,tstamp:int,crdate:int,cruser_id:int,pageTitle:string}>
+     */
+    public function findRecentTasksOfUser(int $userId, int $limit): array
+    {
+        $qb = $this->connectionPool->getQueryBuilderForTable(self::TABLE);
+        $tasks = $qb
+            ->select('uid', 'pid', 'title', 'status', 'tstamp', 'crdate', 'cruser_id')
+            ->from(self::TABLE)
+            ->where($qb->expr()->eq('cruser_id', $qb->createNamedParameter($userId, ParameterType::INTEGER)))
+            ->orderBy('tstamp', 'DESC')
+            ->addOrderBy('uid', 'DESC')
+            ->setMaxResults($limit)
+            ->executeQuery()
+            ->fetchAllAssociative();
+        return $this->addPageTitles($tasks);
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $tasks
+     * @return array<int, array<string, mixed>>
+     */
+    private function addPageTitles(array $tasks): array
+    {
         $titleCache = [];
         foreach ($tasks as &$task) {
             $pid = (int)$task['pid'];

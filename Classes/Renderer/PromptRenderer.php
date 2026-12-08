@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Hn\Agent\Renderer;
 
+use Hn\Agent\Domain\AgentTaskRepository;
 use Hn\Agent\Service\AgentScratchStorage;
 use TYPO3\CMS\Backend\Configuration\BackendUserConfiguration;
 use TYPO3\CMS\Backend\Routing\UriBuilder;
@@ -22,12 +23,49 @@ class PromptRenderer
      */
     public const COLLAPSED_UC_KEY = 'agent.newTaskCollapsed';
 
+    /** uc key of the collapsed state of the recent-chats list in the card. */
+    public const RECENT_CHATS_COLLAPSED_UC_KEY = 'agent.recentChatsCollapsed';
+
+    /** Hard cap of the recent-chats list; the card pages through it client-side. */
+    public const MAX_RECENT_CHATS = 20;
+
     public function __construct(
         private readonly UriBuilder $uriBuilder,
         private readonly PageRenderer $pageRenderer,
         private readonly AgentScratchStorage $scratchStorage,
         private readonly WorkspaceService $workspaceService,
+        private readonly AgentTaskRepository $taskRepository,
     ) {}
+
+    /**
+     * The current backend user's most recent chats on any page, for the list
+     * in the embedded prompt card. Only the user's own chats, also for
+     * admins: it is "what was I working on", not an overview of all users.
+     *
+     * @return list<array{uid: int, title: string, status: int, tstamp: int, pageTitle: string, uri: string}>
+     */
+    public function recentChats(): array
+    {
+        $userId = (int)($GLOBALS['BE_USER']->user['uid'] ?? 0);
+        if ($userId <= 0) {
+            return [];
+        }
+        $chats = [];
+        foreach ($this->taskRepository->findRecentTasksOfUser($userId, self::MAX_RECENT_CHATS) as $task) {
+            $chats[] = [
+                'uid' => (int)$task['uid'],
+                'title' => (string)$task['title'],
+                'status' => (int)$task['status'],
+                'tstamp' => (int)$task['tstamp'],
+                'pageTitle' => (string)$task['pageTitle'],
+                'uri' => (string)$this->uriBuilder->buildUriFromRoute(
+                    'web_typo3_agent_tasks.show',
+                    ['task' => (int)$task['uid'], 'id' => (int)$task['pid']],
+                ),
+            ];
+        }
+        return $chats;
+    }
 
     /**
      * Resolve the current backend user's workspace into [id, title] for the UI.
@@ -132,7 +170,12 @@ class PromptRenderer
 
     private function isPromptCollapsed(): bool
     {
-        return (bool)GeneralUtility::makeInstance(BackendUserConfiguration::class)->get(self::COLLAPSED_UC_KEY);
+        return $this->isUcFlagSet(self::COLLAPSED_UC_KEY);
+    }
+
+    private function isUcFlagSet(string $key): bool
+    {
+        return (bool)GeneralUtility::makeInstance(BackendUserConfiguration::class)->get($key);
     }
 
     /**
@@ -165,6 +208,9 @@ class PromptRenderer
         $this->pageRenderer->addInlineSetting('Agent', 'contextTitle', $contextTitle);
         $this->pageRenderer->addInlineSetting('Agent', 'collapsed', $this->isPromptCollapsed());
         $this->pageRenderer->addInlineSetting('Agent', 'collapsedStorageKey', self::COLLAPSED_UC_KEY);
+        $this->pageRenderer->addInlineSetting('Agent', 'recentChats', $this->recentChats());
+        $this->pageRenderer->addInlineSetting('Agent', 'recentChatsCollapsed', $this->isUcFlagSet(self::RECENT_CHATS_COLLAPSED_UC_KEY));
+        $this->pageRenderer->addInlineSetting('Agent', 'recentChatsCollapsedStorageKey', self::RECENT_CHATS_COLLAPSED_UC_KEY);
         $this->pageRenderer->addInlineLanguageLabelFile('EXT:agent/Resources/Private/Language/locallang.xlf');
         $this->pageRenderer->addCssFile('EXT:agent/Resources/Public/Css/agent-chat.css');
         $this->pageRenderer->loadJavaScriptModule('@hn/agent/auto-insert-new-task.js');

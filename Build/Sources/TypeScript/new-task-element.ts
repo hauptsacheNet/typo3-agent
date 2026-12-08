@@ -15,6 +15,30 @@ function label(key: string, fallback: string, ...args: string[]): string {
   return text;
 }
 
+/** A chat of the current user, as rendered by PromptRenderer::recentChats(). */
+interface RecentChat {
+  uid: number;
+  title: string;
+  /** Hn\Agent\Domain\TaskStatus */
+  status: number;
+  tstamp: number;
+  pageTitle: string;
+  uri: string;
+}
+
+/** Same cap as PromptRenderer::MAX_RECENT_CHATS. */
+const RECENT_CHATS_LIMIT = 20;
+const RECENT_CHATS_PAGE_SIZE = 3;
+
+/** Status badge per Hn\Agent\Domain\TaskStatus, as in Partials/TaskTable.html. */
+const STATUS_BADGES: Record<number, [string, string]> = {
+  0: ['badge-warning', 'status.pending'],
+  1: ['badge-info', 'status.inProgress'],
+  2: ['badge-success', 'status.ended'],
+  3: ['badge-danger', 'status.failed'],
+  4: ['badge-secondary', 'status.cancelled'],
+};
+
 @customElement('hn-agent-new-task')
 export class NewTaskElement extends LitElement {
 
@@ -43,8 +67,17 @@ export class NewTaskElement extends LitElement {
   /** Backend user setting (uc, dotted notation) the collapsed state is stored in. */
   @property({attribute: 'collapsed-storage-key'}) collapsedStorageKey = '';
 
+  /**
+   * The user's most recent chats on any page, listed in the embedded card
+   * below the composer: collapsible, three at a time, "Show more" adds three.
+   */
+  @property({attribute: 'recent-chats', type: Array}) recentChats: RecentChat[] = [];
+  @property({attribute: 'recent-chats-collapsed', type: Boolean}) recentChatsCollapsed = false;
+  @property({attribute: 'recent-chats-storage-key'}) recentChatsStorageKey = '';
+
   @state() private submitting = false;
   @state() private errorMessage = '';
+  @state() private recentChatsVisible = RECENT_CHATS_PAGE_SIZE;
 
   private get isLive(): boolean {
     // workspaceId === 0 means Live workspace (or attribute not set at all).
@@ -160,7 +193,7 @@ export class NewTaskElement extends LitElement {
           </button>
         </div>
         <div id="hn-agent-card-body" class=${this.cardBodyClass} ${ref(this.cardBodyRef)}>
-          <div class="hn-agent-card__body">${content}</div>
+          <div class="hn-agent-card__body">${content}${this.renderRecentChats()}</div>
         </div>
       </section>
     `;
@@ -174,6 +207,68 @@ export class NewTaskElement extends LitElement {
       return label('workspace.writingTo', 'Writing in workspace: %s', workspace);
     }
     return label('newTask.card.context', 'Works on: %s · Workspace "%s"', this.contextTitle, workspace);
+  }
+
+  private toggleRecentChats(): void {
+    this.recentChatsCollapsed = !this.recentChatsCollapsed;
+    if (this.recentChatsStorageKey) {
+      Persistent.set(this.recentChatsStorageKey, this.recentChatsCollapsed ? '1' : '0')
+        .catch((err: unknown) => console.warn('Could not store recent chats state', err));
+    }
+  }
+
+  private renderRecentChats() {
+    const chats = (Array.isArray(this.recentChats) ? this.recentChats : []).slice(0, RECENT_CHATS_LIMIT);
+    if (chats.length === 0) {
+      return nothing;
+    }
+    const dateFormat = new Intl.DateTimeFormat(document.documentElement.lang || undefined, {
+      dateStyle: 'short',
+      timeStyle: 'short',
+    });
+    const remaining = chats.length - this.recentChatsVisible;
+
+    return html`
+      <div class="hn-agent-recent-chats">
+        <button type="button"
+            class="btn btn-link hn-agent-recent-chats__toggle"
+            aria-expanded=${this.recentChatsCollapsed ? 'false' : 'true'}
+            @click=${this.toggleRecentChats}>
+          <typo3-backend-icon
+              identifier=${this.recentChatsCollapsed ? 'actions-chevron-end' : 'actions-chevron-down'}
+              size="small"></typo3-backend-icon>
+          ${label('newTask.recentChats', 'Recent chats')}
+          <span class="badge">${chats.length}</span>
+        </button>
+        ${this.recentChatsCollapsed ? nothing : html`
+          <div class="list-group hn-agent-recent-chats__list">
+            ${chats.slice(0, this.recentChatsVisible).map(chat => {
+              const [badgeClass, labelKey] = STATUS_BADGES[chat.status] ?? ['badge-secondary', ''];
+              return html`
+                <a class="list-group-item list-group-item-action hn-agent-recent-chats__item" href=${chat.uri}>
+                  <span class="hn-agent-recent-chats__text">
+                    <span class="hn-agent-recent-chats__title">${chat.title}</span>
+                    <span class="hn-agent-recent-chats__meta">
+                      ${chat.pageTitle} · ${dateFormat.format(new Date(chat.tstamp * 1000))}
+                    </span>
+                  </span>
+                  ${labelKey !== '' ? html`<span class="badge ${badgeClass}">${label(labelKey, '')}</span>` : nothing}
+                </a>
+              `;
+            })}
+          </div>
+          ${remaining > 0 ? html`
+            <button type="button"
+                class="btn btn-default btn-sm hn-agent-recent-chats__more"
+                @click=${() => {
+                  this.recentChatsVisible = Math.min(this.recentChatsVisible + RECENT_CHATS_PAGE_SIZE, RECENT_CHATS_LIMIT);
+                }}>
+              ${label('newTask.showMore', 'Show more')} (${remaining})
+            </button>
+          ` : nothing}
+        `}
+      </div>
+    `;
   }
 
   private renderComposer() {

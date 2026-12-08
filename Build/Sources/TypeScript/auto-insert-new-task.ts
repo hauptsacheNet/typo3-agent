@@ -10,6 +10,9 @@ interface AgentSettings {
   contextTitle?: string;
   collapsed?: boolean;
   collapsedStorageKey?: string;
+  recentChats?: unknown[];
+  recentChatsCollapsed?: boolean;
+  recentChatsCollapsedStorageKey?: string;
 }
 
 // Self-insertion for Page module, List module and FormEngine:
@@ -43,6 +46,11 @@ function autoInsert(): void {
   el.setAttribute('collapsed-storage-key', settings.collapsedStorageKey ?? '');
   if (settings.collapsed) {
     el.setAttribute('collapsed', '');
+  }
+  el.setAttribute('recent-chats', JSON.stringify(settings.recentChats ?? []));
+  el.setAttribute('recent-chats-storage-key', settings.recentChatsCollapsedStorageKey ?? '');
+  if (settings.recentChatsCollapsed) {
+    el.setAttribute('recent-chats-collapsed', '');
   }
 
   const target = document.querySelector('.t3js-module-body');

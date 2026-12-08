@@ -127,6 +127,8 @@ The **AI Tasks** module offers:
 - An **overview of chats scoped to the current page** and of **chats on any subpage**.
 - An **individual chat view** that shows the full conversation together with the **associated workspace changes** — the records the agent touched in the current workspace.
 
+The prompt for a new chat is also shown as a collapsible card on top of the page module, the record list and the record editor. Below the prompt, the card lists the user's own **recent chats** on any page (at most 20), three at a time; **Show more** reveals three more, and the list itself can be collapsed.
+
 ### Attachments & Multimodal
 
 Files can be dragged onto the composer or picked via the file browser. The chat UI pre-flights each attachment against an allowlist and size cap so users see up-front whether a file will be embedded as content for the LLM or only referenced by metadata.

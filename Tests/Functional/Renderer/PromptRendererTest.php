@@ -91,4 +91,51 @@ class PromptRendererTest extends FunctionalTestCase
         self::assertTrue($this->renderer()->userHasWorkspace());
         self::assertStringContainsString('workspace-id="5"', $this->renderer()->renderHtml(1, 'Ask the agent'));
     }
+
+    private function insertTask(int $pid, int $userId, string $title, int $tstamp): void
+    {
+        GeneralUtility::makeInstance(ConnectionPool::class)->getConnectionForTable('tx_agent_task')
+            ->insert('tx_agent_task', [
+                'pid' => $pid,
+                'title' => $title,
+                'prompt' => $title,
+                'status' => 2,
+                'tstamp' => $tstamp,
+                'crdate' => $tstamp,
+                'cruser_id' => $userId,
+            ]);
+    }
+
+    public function testRecentChatsAreTheUsersOwnChatsOnAnyPageNewestFirst(): void
+    {
+        $now = time();
+        $this->insertTask(1, self::EDITOR_UID, 'Older chat on Home', $now - 20);
+        $this->insertTask(2, self::EDITOR_UID, 'Newer chat on About', $now - 10);
+        $this->insertTask(1, 1, 'Chat of the admin', $now);
+        $GLOBALS['BE_USER'] = $this->setUpBackendUser(self::EDITOR_UID);
+
+        $chats = $this->renderer()->recentChats();
+
+        self::assertSame(['Newer chat on About', 'Older chat on Home'], array_column($chats, 'title'));
+        self::assertSame(['About', 'Home'], array_column($chats, 'pageTitle'));
+        // The link opens the chat in the module, on the chat's own page.
+        self::assertStringContainsString('/typo3-agent-tasks/show', $chats[0]['uri']);
+        self::assertStringContainsString('id=2', $chats[0]['uri']);
+    }
+
+    public function testRecentChatsOfAnAdminAreAlsoOnlyTheirOwnAndCapped(): void
+    {
+        $now = time();
+        for ($i = 1; $i <= 22; $i++) {
+            $this->insertTask(1, 1, 'Chat ' . $i, $now - 100 + $i);
+        }
+        $this->insertTask(1, self::EDITOR_UID, 'Chat of the editor', $now);
+        $GLOBALS['BE_USER'] = $this->setUpBackendUser(1);
+
+        $chats = $this->renderer()->recentChats();
+
+        self::assertCount(PromptRenderer::MAX_RECENT_CHATS, $chats);
+        self::assertSame('Chat 22', $chats[0]['title']);
+        self::assertNotContains('Chat of the editor', array_column($chats, 'title'));
+    }
 }
