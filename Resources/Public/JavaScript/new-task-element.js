@@ -21,6 +21,15 @@ function label(key, fallback, ...args) {
   }
   return text;
 }
+const RECENT_CHATS_LIMIT = 20;
+const RECENT_CHATS_PAGE_SIZE = 3;
+const STATUS_BADGES = {
+  0: ["badge-warning", "status.pending"],
+  1: ["badge-info", "status.inProgress"],
+  2: ["badge-success", "status.ended"],
+  3: ["badge-danger", "status.failed"],
+  4: ["badge-secondary", "status.cancelled"]
+};
 let NewTaskElement = class extends LitElement {
   constructor() {
     super(...arguments);
@@ -35,8 +44,12 @@ let NewTaskElement = class extends LitElement {
     this.contextTitle = "";
     this.collapsed = false;
     this.collapsedStorageKey = "";
+    this.recentChats = [];
+    this.recentChatsCollapsed = false;
+    this.recentChatsStorageKey = "";
     this.submitting = false;
     this.errorMessage = "";
+    this.recentChatsVisible = RECENT_CHATS_PAGE_SIZE;
     this.cardBodyRef = createRef();
   }
   // No Shadow DOM — use TYPO3 backend Bootstrap CSS
@@ -130,7 +143,7 @@ let NewTaskElement = class extends LitElement {
           </button>
         </div>
         <div id="hn-agent-card-body" class=${this.cardBodyClass} ${ref(this.cardBodyRef)}>
-          <div class="hn-agent-card__body">${content}</div>
+          <div class="hn-agent-card__body">${content}${this.renderRecentChats()}</div>
         </div>
       </section>
     `;
@@ -141,6 +154,70 @@ let NewTaskElement = class extends LitElement {
       return label("workspace.writingTo", "Writing in workspace: %s", workspace);
     }
     return label("newTask.card.context", 'Works on: %s \xB7 Workspace "%s"', this.contextTitle, workspace);
+  }
+  toggleRecentChats() {
+    this.recentChatsCollapsed = !this.recentChatsCollapsed;
+    if (this.recentChatsStorageKey) {
+      Persistent.set(this.recentChatsStorageKey, this.recentChatsCollapsed ? "1" : "0").catch((err) => console.warn("Could not store recent chats state", err));
+    }
+  }
+  renderRecentChats() {
+    const chats = (Array.isArray(this.recentChats) ? this.recentChats : []).slice(0, RECENT_CHATS_LIMIT);
+    if (chats.length === 0) {
+      return nothing;
+    }
+    const dateFormat = new Intl.DateTimeFormat(document.documentElement.lang || void 0, {
+      dateStyle: "short",
+      timeStyle: "short"
+    });
+    const remaining = chats.length - this.recentChatsVisible;
+    return html`
+      <div class="hn-agent-recent-chats">
+        <button type="button"
+            class="btn btn-link hn-agent-recent-chats__toggle"
+            aria-expanded=${this.recentChatsCollapsed ? "false" : "true"}
+            @click=${this.toggleRecentChats}>
+          <typo3-backend-icon
+              identifier=${this.recentChatsCollapsed ? "actions-chevron-end" : "actions-chevron-down"}
+              size="small"></typo3-backend-icon>
+          ${label("newTask.recentChats", "Recent chats")}
+          <span class="badge">${chats.length}</span>
+        </button>
+        ${this.recentChatsCollapsed ? nothing : html`
+          <div class="list-group hn-agent-recent-chats__list">
+            ${chats.slice(0, this.recentChatsVisible).map((chat) => {
+      const [badgeClass, labelKey] = STATUS_BADGES[chat.status] ?? ["badge-secondary", ""];
+      const openChat = label("newTask.openChat", "Open chat");
+      return html`
+                <div class="list-group-item list-group-item-action hn-agent-recent-chats__item">
+                  <a class="hn-agent-recent-chats__origin" href=${chat.originUri}>
+                    <span class="hn-agent-recent-chats__title">${chat.title}</span>
+                    <span class="hn-agent-recent-chats__meta">
+                      ${chat.pageTitle}${chat.recordTitle ? html` › <span title=${chat.recordType}>${chat.recordTitle}</span>` : nothing}
+                      · ${dateFormat.format(new Date(chat.tstamp * 1e3))}
+                    </span>
+                  </a>
+                  ${labelKey !== "" ? html`<span class="badge ${badgeClass}">${label(labelKey, "")}</span>` : nothing}
+                  <a class="btn btn-default btn-sm hn-agent-recent-chats__chat"
+                      href=${chat.chatUri} title=${openChat} aria-label=${openChat}>
+                    <typo3-backend-icon identifier="module-typo3-agent-tasks" size="small"></typo3-backend-icon>
+                  </a>
+                </div>
+              `;
+    })}
+          </div>
+          ${remaining > 0 ? html`
+            <button type="button"
+                class="btn btn-default btn-sm hn-agent-recent-chats__more"
+                @click=${() => {
+      this.recentChatsVisible = Math.min(this.recentChatsVisible + RECENT_CHATS_PAGE_SIZE, RECENT_CHATS_LIMIT);
+    }}>
+              ${label("newTask.showMore", "Show more")} (${remaining})
+            </button>
+          ` : nothing}
+        `}
+      </div>
+    `;
   }
   renderComposer() {
     return html`
@@ -205,11 +282,23 @@ __decorateClass([
   property({ attribute: "collapsed-storage-key" })
 ], NewTaskElement.prototype, "collapsedStorageKey", 2);
 __decorateClass([
+  property({ attribute: "recent-chats", type: Array })
+], NewTaskElement.prototype, "recentChats", 2);
+__decorateClass([
+  property({ attribute: "recent-chats-collapsed", type: Boolean })
+], NewTaskElement.prototype, "recentChatsCollapsed", 2);
+__decorateClass([
+  property({ attribute: "recent-chats-storage-key" })
+], NewTaskElement.prototype, "recentChatsStorageKey", 2);
+__decorateClass([
   state()
 ], NewTaskElement.prototype, "submitting", 2);
 __decorateClass([
   state()
 ], NewTaskElement.prototype, "errorMessage", 2);
+__decorateClass([
+  state()
+], NewTaskElement.prototype, "recentChatsVisible", 2);
 NewTaskElement = __decorateClass([
   customElement("hn-agent-new-task")
 ], NewTaskElement);

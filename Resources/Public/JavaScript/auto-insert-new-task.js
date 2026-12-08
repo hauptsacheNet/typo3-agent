@@ -21,6 +21,11 @@ function autoInsert() {
   if (settings.collapsed) {
     el.setAttribute("collapsed", "");
   }
+  el.setAttribute("recent-chats", JSON.stringify(settings.recentChats ?? []));
+  el.setAttribute("recent-chats-storage-key", settings.recentChatsCollapsedStorageKey ?? "");
+  if (settings.recentChatsCollapsed) {
+    el.setAttribute("recent-chats-collapsed", "");
+  }
   const target = document.querySelector(".t3js-module-body");
   if (target) {
     target.insertBefore(el, target.firstChild);
