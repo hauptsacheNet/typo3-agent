@@ -5,7 +5,7 @@
     Editor-maintained agent instructions, rendered with the same recordlist
     table pattern as TaskTable.html so the heading, collapse toggle, and
     persistence-via-BE-user-uc all work out of the box (handled by
-    @typo3/backend/recordlist.js, imported in Chat/Index.html). The
+    @typo3/backend/recordlist.js, imported in Instruction/Index.html). The
     persistent collapsed state is stored under
     BE_USER->uc['moduleData']['web_list']['collapsedTables']['agent-instructions'].
 
@@ -13,8 +13,8 @@
     instructions are loaded by the agent via the GetInstruction tool when
     relevant. Editors with modify rights on tx_agent_instruction see an edit
     button per row plus a "+ New instruction" action in the heading; both
-    open FormEngine (record_edit) with a returnUrl back to the AI Tasks
-    module. Without that right, the action column is dropped entirely.
+    open FormEngine (record_edit) with a returnUrl back to the
+    AI Agent › Instructions module. Without that right, the action column is dropped entirely.
 
     Empty state: no instructions and the user may create them → just a hint
     plus the "+ New instruction" button, no empty table shell. No
