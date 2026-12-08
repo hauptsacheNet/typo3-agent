@@ -121,6 +121,8 @@ export class NewTaskElement extends LitElement {
    * below the composer: collapsible, three at a time, "Show more" adds three.
    */
   @property({attribute: 'recent-chats', type: Array}) recentChats: RecentChat[] = [];
+  /** Where the list is refreshed from once the card created a chat or a turn ended. */
+  @property({attribute: 'recent-chats-uri'}) recentChatsUri = '';
   @property({attribute: 'recent-chats-collapsed', type: Boolean}) recentChatsCollapsed = false;
   @property({attribute: 'recent-chats-storage-key'}) recentChatsStorageKey = '';
 
@@ -218,6 +220,7 @@ export class NewTaskElement extends LitElement {
         return;
       }
       await this.openChat(payload as InlineChat);
+      void this.refreshRecentChats();
     } catch (err) {
       this.errorMessage = (err as Error).message || String(err);
     } finally {
@@ -291,6 +294,20 @@ export class NewTaskElement extends LitElement {
     }
   }
 
+  private async refreshRecentChats(): Promise<void> {
+    if (this.recentChatsUri === '') {
+      return;
+    }
+    try {
+      const response = await fetch(this.recentChatsUri, {headers: {Accept: 'application/json'}});
+      if (response.ok) {
+        this.recentChats = await response.json() as RecentChat[];
+      }
+    } catch {
+      // The list just stays as it was.
+    }
+  }
+
   private forgetChat(): void {
     try {
       sessionStorage.removeItem(OPEN_CHAT_STORAGE_KEY);
@@ -316,6 +333,8 @@ export class NewTaskElement extends LitElement {
    * unsaved input that the reload would discard.
    */
   private onTurnEnd(e: CustomEvent<{changes: number; failed: boolean}>): void {
+    // The chat's status (and with a follow-up its position) changed.
+    void this.refreshRecentChats();
     if (e.detail.changes <= 0) {
       return;
     }

@@ -24,6 +24,7 @@ function autoInsert() {
     el.setAttribute("collapsed", "");
   }
   el.setAttribute("recent-chats", JSON.stringify(settings.recentChats ?? []));
+  el.setAttribute("recent-chats-uri", settings.recentChatsUri ?? "");
   el.setAttribute("recent-chats-storage-key", settings.recentChatsCollapsedStorageKey ?? "");
   if (settings.recentChatsCollapsed) {
     el.setAttribute("recent-chats-collapsed", "");

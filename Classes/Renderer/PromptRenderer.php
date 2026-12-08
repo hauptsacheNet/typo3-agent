@@ -250,6 +250,11 @@ class PromptRenderer
         $this->pageRenderer->addInlineSetting('Agent', 'collapsed', $this->isPromptCollapsed());
         $this->pageRenderer->addInlineSetting('Agent', 'collapsedStorageKey', self::COLLAPSED_UC_KEY);
         $this->pageRenderer->addInlineSetting('Agent', 'recentChats', $this->recentChats());
+        $this->pageRenderer->addInlineSetting(
+            'Agent',
+            'recentChatsUri',
+            (string)$this->uriBuilder->buildUriFromRoute('web_typo3_agent_tasks.recentChats', ['id' => $pageId]),
+        );
         $this->pageRenderer->addInlineSetting('Agent', 'recentChatsCollapsed', $this->isUcFlagSet(self::RECENT_CHATS_COLLAPSED_UC_KEY));
         $this->pageRenderer->addInlineSetting('Agent', 'recentChatsCollapsedStorageKey', self::RECENT_CHATS_COLLAPSED_UC_KEY);
         $this->pageRenderer->addInlineLanguageLabelFile('EXT:agent/Resources/Private/Language/locallang.xlf');

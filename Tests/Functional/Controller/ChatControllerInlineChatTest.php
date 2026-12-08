@@ -127,6 +127,22 @@ class ChatControllerInlineChatTest extends FunctionalTestCase
         self::assertSame('Rewrite the teaser', $userMessages[0]['content'] ?? null);
     }
 
+    public function testTheCardRefreshesItsRecentChatsWithTheNewChat(): void
+    {
+        $created = $this->json($this->get(ChatController::class)->newAction($this->newChatRequest('application/json')));
+
+        $request = (new ServerRequest('http://localhost/typo3/module/web/typo3-agent-tasks/recentChats?id=2'))
+            ->withQueryParams(['id' => '2']);
+        $response = $this->get(ChatController::class)->recentChatsAction($request);
+
+        self::assertSame(200, $response->getStatusCode());
+        $chats = $this->json($response);
+        self::assertSame($created['uid'], $chats[0]['uid']);
+        self::assertSame('Rewrite the teaser', $chats[0]['title']);
+        self::assertSame('About', $chats[0]['pageTitle']);
+        self::assertStringContainsString('/module/web/layout', $chats[0]['originUri']);
+    }
+
     public function testAnUnknownChatIsNotReopened(): void
     {
         $request = (new ServerRequest('http://localhost/typo3/module/web/typo3-agent-tasks/inlineChat?task=999'))

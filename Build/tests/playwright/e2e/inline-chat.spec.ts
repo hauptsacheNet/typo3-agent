@@ -62,6 +62,14 @@ test.describe('Chat in the prompt card', () => {
     await expect(card.locator('.hn-agent-inline-chat__title')).toHaveText('Inline chat without changes');
     await expect(card.getByRole('link', { name: 'Open in chat module' }))
       .toHaveAttribute('href', /typo3-agent-tasks/);
+    // The list of recent chats picked up the new chat, with its final status.
+    const listToggle = card.locator('.hn-agent-recent-chats__toggle');
+    if (await listToggle.getAttribute('aria-expanded') === 'false') {
+      await listToggle.click();
+    }
+    const newest = card.locator('.hn-agent-recent-chats__item').first();
+    await expect(newest).toContainText('Inline chat without changes');
+    await expect(newest.locator('.badge')).toHaveText('Ended');
     await shot('chat-in-page-module');
 
     // "New chat" brings the composer back.

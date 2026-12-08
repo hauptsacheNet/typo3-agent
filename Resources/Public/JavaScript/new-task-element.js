@@ -52,6 +52,7 @@ let NewTaskElement = class extends LitElement {
     this.collapsed = false;
     this.collapsedStorageKey = "";
     this.recentChats = [];
+    this.recentChatsUri = "";
     this.recentChatsCollapsed = false;
     this.recentChatsStorageKey = "";
     this.submitting = false;
@@ -141,6 +142,7 @@ let NewTaskElement = class extends LitElement {
         return;
       }
       await this.openChat(payload);
+      void this.refreshRecentChats();
     } catch (err) {
       this.errorMessage = err.message || String(err);
     } finally {
@@ -202,6 +204,18 @@ let NewTaskElement = class extends LitElement {
     } catch {
     }
   }
+  async refreshRecentChats() {
+    if (this.recentChatsUri === "") {
+      return;
+    }
+    try {
+      const response = await fetch(this.recentChatsUri, { headers: { Accept: "application/json" } });
+      if (response.ok) {
+        this.recentChats = await response.json();
+      }
+    } catch {
+    }
+  }
   forgetChat() {
     try {
       sessionStorage.removeItem(OPEN_CHAT_STORAGE_KEY);
@@ -224,6 +238,7 @@ let NewTaskElement = class extends LitElement {
    * unsaved input that the reload would discard.
    */
   onTurnEnd(e) {
+    void this.refreshRecentChats();
     if (e.detail.changes <= 0) {
       return;
     }
@@ -490,6 +505,9 @@ __decorateClass([
 __decorateClass([
   property({ attribute: "recent-chats", type: Array })
 ], NewTaskElement.prototype, "recentChats", 2);
+__decorateClass([
+  property({ attribute: "recent-chats-uri" })
+], NewTaskElement.prototype, "recentChatsUri", 2);
 __decorateClass([
   property({ attribute: "recent-chats-collapsed", type: Boolean })
 ], NewTaskElement.prototype, "recentChatsCollapsed", 2);

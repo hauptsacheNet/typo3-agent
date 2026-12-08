@@ -41,6 +41,7 @@ use TYPO3\CMS\Core\Utility\GeneralUtility;
  *  - web_typo3_agent_tasks.show  → showAction  (single chat view)
  *  - web_typo3_agent_tasks.new   → newAction   (POST: create chat)
  *  - web_typo3_agent_tasks.inlineChat → inlineChatAction (JSON: reopen a chat in the prompt card)
+ *  - web_typo3_agent_tasks.recentChats → recentChatsAction (JSON: the prompt card's recent chats)
  */
 #[AsController]
 class ChatController
@@ -408,6 +409,16 @@ class ChatController
             return new JsonResponse(['error' => 'Invalid task'], 404);
         }
         return new JsonResponse($this->inlineChatPayload($task));
+    }
+
+    /**
+     * Route web_typo3_agent_tasks.recentChats — fetched by the prompt card
+     * to bring its list of recent chats up to date after it created a chat
+     * or a turn ended (new entry, new status).
+     */
+    public function recentChatsAction(ServerRequestInterface $request): ResponseInterface
+    {
+        return new JsonResponse($this->promptRenderer->recentChats());
     }
 
     /**
