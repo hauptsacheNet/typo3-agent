@@ -1,4 +1,4 @@
-import { test, expect } from '../fixtures/setup-fixtures';
+import { test, expect, expectChatScrolledToEnd } from '../fixtures/setup-fixtures';
 import type { FrameLocator, Page } from '@playwright/test';
 import config from '../config';
 
@@ -103,6 +103,8 @@ test.describe('Chat in the prompt card', () => {
       .toBeVisible({ timeout: 15000 });
     await expect(card.locator('hn-agent-chat hn-agent-chat-bubble', { hasText: headline }).first()).toBeVisible();
     await expect(card.locator('.hn-agent-inline-chat__notice')).toHaveCount(0);
+    // The reopened chat shows its end.
+    await expectChatScrolledToEnd(card.locator('hn-agent-chat'));
     await shot('page-module-reloaded-with-chat');
 
     // Follow-up messages go on in the card.

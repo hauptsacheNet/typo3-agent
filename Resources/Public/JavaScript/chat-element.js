@@ -49,6 +49,21 @@ let ChatElement = class extends LitElement {
     // AbortError and exits cleanly. PHP-side, the disconnect is picked up by
     // SseStream's connection_aborted() check on the next flush.
     this.abortController = null;
+    // An existing conversation opens scrolled to its end and stays there while
+    // its content still grows (nested elements rendering, images loading),
+    // until the user scrolls up or sends a message.
+    this.stickToEnd = false;
+    this.stickObserver = null;
+    this.onMessagesScroll = () => {
+      const container = this.messagesContainerRef.value;
+      if (!this.stickToEnd || !container) return;
+      if (container.scrollHeight - container.scrollTop - container.clientHeight > 40) {
+        this.releaseEnd();
+      }
+    };
+    this.onMessagesMediaLoad = () => {
+      if (this.stickToEnd) this.scrollToEnd();
+    };
     // Number of tracked changes when the current turn started; the
     // `hn-agent-turn-end` event reports how many the turn added.
     this.changesAtTurnStart = 0;
@@ -90,11 +105,43 @@ let ChatElement = class extends LitElement {
       this.doAutoStart();
     }
     this.composerRef.value?.focus();
+    if (this.messages.length > 0) {
+      void this.stickToEndOfConversation();
+    }
   }
   disconnectedCallback() {
     super.disconnectedCallback();
     document.removeEventListener("keydown", this.onKeydownGlobal);
     this.removeEventListener("click", this.onChatImageClick);
+    this.releaseEnd();
+  }
+  async stickToEndOfConversation() {
+    await this.updateComplete;
+    const container = this.messagesContainerRef.value;
+    if (!container) return;
+    await Promise.all(Array.from(container.querySelectorAll("*")).map((el) => el.updateComplete).filter(Boolean));
+    this.stickToEnd = true;
+    container.addEventListener("scroll", this.onMessagesScroll, { passive: true });
+    container.addEventListener("load", this.onMessagesMediaLoad, true);
+    this.stickObserver = new ResizeObserver(() => {
+      if (this.stickToEnd) this.scrollToEnd();
+    });
+    container.querySelectorAll(".chat-turn").forEach((turn) => this.stickObserver?.observe(turn));
+    this.scrollToEnd();
+  }
+  scrollToEnd() {
+    const container = this.messagesContainerRef.value;
+    if (container) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }
+  releaseEnd() {
+    this.stickToEnd = false;
+    this.stickObserver?.disconnect();
+    this.stickObserver = null;
+    const container = this.messagesContainerRef.value;
+    container?.removeEventListener("scroll", this.onMessagesScroll);
+    container?.removeEventListener("load", this.onMessagesMediaLoad, true);
   }
   isWorkspaceMismatch() {
     if (!this.taskWorkspaceId) return false;
@@ -449,6 +496,7 @@ let ChatElement = class extends LitElement {
   submitUserMessage(message, attachments = []) {
     if (this.isWorkspaceMismatch() || this.loading) return;
     if (!message && attachments.length === 0) return;
+    this.releaseEnd();
     this.errorMessage = "";
     this.lastSubmission = { message, attachments };
     const optimistic = { role: "user", content: message };
