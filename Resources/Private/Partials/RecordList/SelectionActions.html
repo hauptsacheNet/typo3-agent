@@ -5,21 +5,22 @@
     Action bar shown by @typo3/backend/multi-record-selection.js once a row is
     selected. "hn-delete" is handled by @hn/agent/record-list.js (not the core
     "delete" action, whose handler differs between TYPO3 13 and 14).
+    Same markup as the core DatabaseRecordList: a second heading row that is
+    display:none until something is selected. No wrapper element, otherwise the
+    empty wrapper takes part in the heading's flex gap and the heading grows.
 </f:comment>
-<div class="multi-record-selection-actions-wrapper">
-    <div class="row row-cols-auto align-items-center gx-2 t3js-multi-record-selection-actions hidden">
-        <div class="col">
-            <strong><f:translate key="LLL:EXT:core/Resources/Private/Language/locallang_core.xlf:labels.selection"/></strong>
-        </div>
-        <div class="col">
-            <button type="button"
-                    class="btn btn-default btn-sm"
-                    data-multi-record-selection-action="hn-delete"
-                    data-multi-record-selection-action-config="{bulkDeleteConfig}">
-                <core:icon identifier="actions-edit-delete" size="small"/>
-                <span class="text"><f:translate key="LLL:EXT:core/Resources/Private/Language/locallang_core.xlf:cm.delete"/></span>
-            </button>
-        </div>
+<div class="recordlist-heading-row t3js-multi-record-selection-actions hidden">
+    <div class="recordlist-heading-title">
+        <strong><f:translate key="LLL:EXT:core/Resources/Private/Language/locallang_core.xlf:labels.selection"/></strong>
+    </div>
+    <div class="recordlist-heading-actions">
+        <button type="button"
+                class="btn btn-default btn-sm"
+                data-multi-record-selection-action="hn-delete"
+                data-multi-record-selection-action-config="{bulkDeleteConfig}">
+            <core:icon identifier="actions-edit-delete" size="small"/>
+            <span class="text"><f:translate key="LLL:EXT:core/Resources/Private/Language/locallang_core.xlf:cm.delete"/></span>
+        </button>
     </div>
 </div>
 </html>
