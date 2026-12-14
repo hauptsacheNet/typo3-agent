@@ -6,6 +6,8 @@ namespace Hn\Agent\Updates;
 
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\ParameterType;
+use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
+use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\DBAL\Types\BigIntType;
 use Doctrine\DBAL\Types\IntegerType;
 use Doctrine\DBAL\Types\SmallIntType;
@@ -40,6 +42,8 @@ use TYPO3\CMS\Install\Updates\UpgradeWizardInterface;
  *    sys_file identity to reference.
  *  - `tool_name` was not persisted per tool message before; it is derived
  *    from the preceding assistant message's tool_calls (id → function.name).
+ *  - A chat continued before this wizard ran already has records for the
+ *    follow-up; the legacy messages are inserted in front of them.
  */
 #[UpgradeWizard('agent_migrateTaskMessages')]
 final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, ChattyInterface
@@ -100,26 +104,35 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
             return true;
         }
 
+        // Only the UIDs are fetched up front: legacy JSON values can be
+        // several megabytes each (base64 images in old tool results), so
+        // loading them all at once would exhaust the memory limit on real
+        // installations. Each task is loaded on its own right before it is
+        // migrated. The UID list is closed before the first write, which
+        // must not happen on the same connection while a result set is open.
         $qb = $this->connectionPool->getQueryBuilderForTable(self::TASK_TABLE);
         $qb->getRestrictions()->removeAll();
-        // Fetch all rows up front — the loop below writes on the same
-        // connection, which must not happen while a result set is open.
-        $rows = $qb
-            ->select('uid', 'pid', 'deleted', $column)
+        $taskUids = array_map(intval(...), $qb
+            ->select('uid')
             ->from(self::TASK_TABLE)
             ->where(...$this->legacyValueNotEmpty($qb, $column))
             ->orderBy('uid', 'ASC')
             ->executeQuery()
-            ->fetchAllAssociative();
+            ->fetchFirstColumn());
 
         $migrated = 0;
         $skipped = 0;
-        foreach ($rows as $row) {
+        foreach ($taskUids as $taskUid) {
+            $row = $this->loadLegacyRow($taskUid, $column);
+            if ($row === null) {
+                continue;
+            }
             if ($this->migrateTask($row, $column)) {
                 $migrated++;
             } else {
                 $skipped++;
             }
+            unset($row);
         }
 
         $this->say(sprintf('Migrated %d task(s), skipped %d.', $migrated, $skipped));
@@ -141,16 +154,14 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
             return false;
         }
 
-        if ($this->countExistingMessages($taskUid) > 0) {
-            // The task already has child records (e.g. it was used after the
-            // upgrade). Do not create duplicates and keep the legacy value
-            // for manual comparison.
-            $this->say(sprintf(
-                'Task #%d: tx_agent_message records already exist — legacy JSON kept, nothing migrated.',
-                $taskUid,
-            ));
-            return false;
-        }
+        // A task that was continued after the code update but before this
+        // wizard ran already has tx_agent_message records: the follow-up
+        // user message and the agent's answers to it. Those belong *after*
+        // the legacy conversation, so the legacy messages are inserted in
+        // front of them. This cannot duplicate anything: the legacy value is
+        // emptied in the same transaction, so a migrated task never comes
+        // back here.
+        $existingCount = $this->countExistingMessages($taskUid);
 
         $pid = (int)$row['pid'];
         $deleted = (int)$row['deleted'];
@@ -159,6 +170,10 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
         $connection = $this->connectionPool->getConnectionForTable(self::MESSAGE_TABLE);
         $connection->beginTransaction();
         try {
+            if ($existingCount > 0) {
+                $this->shiftExistingMessages($taskUid, count($messages) * 256);
+            }
+
             $now = time();
             $sorting = 0;
             $count = 0;
@@ -224,7 +239,7 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
 
             $this->connectionPool->getConnectionForTable(self::TASK_TABLE)->update(
                 self::TASK_TABLE,
-                [$column => null, self::COUNTER_COLUMN => $count],
+                [$column => null, self::COUNTER_COLUMN => $count + $existingCount],
                 ['uid' => $taskUid],
             );
 
@@ -234,7 +249,48 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
             throw $e;
         }
 
+        if ($existingCount > 0) {
+            $this->say(sprintf(
+                'Task #%d: the chat was continued before this wizard ran — inserted %d legacy message(s) in front of %d existing one(s).',
+                $taskUid,
+                $count,
+                $existingCount,
+            ));
+        }
+
         return true;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function loadLegacyRow(int $taskUid, string $column): ?array
+    {
+        $qb = $this->connectionPool->getQueryBuilderForTable(self::TASK_TABLE);
+        $qb->getRestrictions()->removeAll();
+        $row = $qb
+            ->select('uid', 'pid', 'deleted', $column)
+            ->from(self::TASK_TABLE)
+            ->where($qb->expr()->eq('uid', $qb->createNamedParameter($taskUid, ParameterType::INTEGER)))
+            ->executeQuery()
+            ->fetchAssociative();
+        return $row === false ? null : $row;
+    }
+
+    /**
+     * Move the task's existing messages behind the slots the legacy
+     * messages will take (sorting 256 … $offset). Existing sorting values
+     * start at 256, so after the shift they are all above $offset.
+     */
+    private function shiftExistingMessages(int $taskUid, int $offset): void
+    {
+        $qb = $this->connectionPool->getQueryBuilderForTable(self::MESSAGE_TABLE);
+        $qb->getRestrictions()->removeAll();
+        $qb
+            ->update(self::MESSAGE_TABLE)
+            ->set('sorting', 'sorting + ' . $offset, false)
+            ->where($qb->expr()->eq('task', $qb->createNamedParameter($taskUid, ParameterType::INTEGER)))
+            ->executeStatement();
     }
 
     /**
@@ -391,11 +447,26 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
      */
     private function legacyValueNotEmpty(\TYPO3\CMS\Core\Database\Query\QueryBuilder $qb, string $column): array
     {
+        // v0.0.3 declared the column as `json`. On MySQL that is a native
+        // JSON column, and comparing it with a string compares against a
+        // JSON *string*: a stored `null` or `[]` would never equal 'null' or
+        // '[]', so empty tasks would count as pending forever. Casting to
+        // text first makes the comparison work on every platform.
+        $quoted = $qb->quoteIdentifier($column);
+        $platform = $this->connectionPool->getConnectionForTable(self::TASK_TABLE)->getDatabasePlatform();
+        $asText = match (true) {
+            $platform instanceof AbstractMySQLPlatform => 'CAST(' . $quoted . ' AS CHAR)',
+            $platform instanceof PostgreSQLPlatform => 'CAST(' . $quoted . ' AS TEXT)',
+            default => $quoted,
+        };
         return [
             $qb->expr()->isNotNull($column),
-            (string)$qb->expr()->neq($column, $qb->createNamedParameter('')),
-            (string)$qb->expr()->neq($column, $qb->createNamedParameter('null')),
-            (string)$qb->expr()->neq($column, $qb->createNamedParameter('[]')),
+            // built by hand: expr()->notIn() would quote the CAST as a column name
+            $asText . ' NOT IN (' . implode(', ', [
+                $qb->createNamedParameter(''),
+                $qb->createNamedParameter('null'),
+                $qb->createNamedParameter('[]'),
+            ]) . ')',
         ];
     }
 

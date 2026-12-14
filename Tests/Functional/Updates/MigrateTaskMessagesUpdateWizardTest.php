@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Hn\Agent\Tests\Functional\Updates;
 
 use Hn\Agent\Domain\AgentMessageRepository;
+use Doctrine\DBAL\ParameterType;
+use Doctrine\DBAL\Types\Types;
 use Hn\Agent\Updates\MigrateTaskMessagesUpdateWizard;
 use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\Utility\GeneralUtility;
@@ -60,9 +62,17 @@ class MigrateTaskMessagesUpdateWizardTest extends FunctionalTestCase
      */
     private function addLegacyColumn(string $name = 'messages'): void
     {
+        // v0.0.3 declared `messages json`: a native JSON column on MySQL and
+        // MariaDB, a text column on SQLite.
         $this->connectionPool
             ->getConnectionForTable('tx_agent_task')
-            ->executeStatement('ALTER TABLE tx_agent_task ADD ' . $name . ' TEXT');
+            ->executeStatement('ALTER TABLE tx_agent_task ADD ' . $name . ($this->isMysql() ? ' JSON' : ' TEXT'));
+    }
+
+    private function isMysql(): bool
+    {
+        return $this->connectionPool->getConnectionForTable('tx_agent_task')->getDatabasePlatform()
+            instanceof \Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
     }
 
     private function insertLegacyTask(array $messages, string $column = 'messages', int $deleted = 0): int
@@ -74,11 +84,16 @@ class MigrateTaskMessagesUpdateWizardTest extends FunctionalTestCase
             'prompt' => 'prompt',
             'status' => 2,
             'deleted' => $deleted,
-            $column => json_encode($messages, JSON_UNESCAPED_UNICODE),
-        ]);
+            // written exactly like v0.0.3's AgentTaskRepository did
+            $column => $messages,
+        ], [$column => Types::JSON]);
         return (int)$connection->lastInsertId();
     }
 
+    /**
+     * Stores the value verbatim — without an explicit type, TYPO3 would pick
+     * the JSON type from the schema and encode the string a second time.
+     */
     private function insertRawLegacyValue(string $value, string $column = 'messages'): int
     {
         $connection = $this->connectionPool->getConnectionForTable('tx_agent_task');
@@ -88,7 +103,7 @@ class MigrateTaskMessagesUpdateWizardTest extends FunctionalTestCase
             'prompt' => 'prompt',
             'status' => 2,
             $column => $value,
-        ]);
+        ], [$column => ParameterType::STRING]);
         return (int)$connection->lastInsertId();
     }
 
@@ -131,7 +146,10 @@ class MigrateTaskMessagesUpdateWizardTest extends FunctionalTestCase
     public function testUpdateNotNecessaryWhenLegacyColumnIsEmpty(): void
     {
         $this->addLegacyColumn();
-        $this->insertRawLegacyValue('');
+        if (!$this->isMysql()) {
+            // a JSON column cannot hold an empty string
+            $this->insertRawLegacyValue('');
+        }
         $this->insertRawLegacyValue('null');
         $this->insertRawLegacyValue('[]');
         self::assertFalse($this->createWizard()->updateNecessary());
@@ -254,6 +272,9 @@ class MigrateTaskMessagesUpdateWizardTest extends FunctionalTestCase
 
     public function testInvalidJsonIsKeptForManualInspection(): void
     {
+        if ($this->isMysql()) {
+            self::markTestSkipped('A native JSON column cannot hold invalid JSON.');
+        }
         $this->addLegacyColumn();
         $taskUid = $this->insertRawLegacyValue('{broken');
 
@@ -273,25 +294,68 @@ class MigrateTaskMessagesUpdateWizardTest extends FunctionalTestCase
 
         self::assertCount(0, $this->getMessageRows($taskUid));
         $task = $this->getTaskRow($taskUid);
-        self::assertSame('{"role":"user","content":"hi"}', $task['messages']);
+        // compared decoded: MySQL normalizes the whitespace of JSON values
+        self::assertSame(['role' => 'user', 'content' => 'hi'], json_decode((string)$task['messages'], true));
         self::assertSame(0, (int)$task['chat_messages']);
     }
 
-    public function testTaskWithExistingMessagesIsNotDuplicated(): void
+    /**
+     * A chat continued after the code update but before the wizard ran
+     * already has the follow-up messages as records. The legacy history must
+     * end up in front of them instead of being skipped.
+     */
+    public function testChatContinuedBeforeWizardGetsLegacyHistoryInFront(): void
     {
         $this->addLegacyColumn();
         $taskUid = $this->insertLegacyTask([
-            ['role' => 'user', 'content' => 'from legacy json'],
+            ['role' => 'system', 'content' => 'sys'],
+            ['role' => 'user', 'content' => 'first question'],
+            ['role' => 'assistant', 'content' => 'first answer'],
         ]);
         $repository = new AgentMessageRepository($this->connectionPool);
-        $repository->append($taskUid, 0, ['role' => 'user', 'content' => 'already migrated']);
+        $repository->append($taskUid, 0, ['role' => 'user', 'content' => 'follow-up after update']);
+        $repository->append($taskUid, 0, ['role' => 'assistant', 'content' => 'answer without history']);
+
+        $wizard = $this->createWizard();
+        self::assertTrue($wizard->updateNecessary());
+        self::assertTrue($wizard->executeUpdate());
+
+        self::assertSame(
+            ['sys', 'first question', 'first answer', 'follow-up after update', 'answer without history'],
+            array_column($this->getMessageRows($taskUid), 'content'),
+        );
+        $task = $this->getTaskRow($taskUid);
+        self::assertNull($task['messages']);
+        self::assertSame(5, (int)$task['chat_messages']);
+        self::assertFalse($wizard->updateNecessary());
+
+        // the next follow-up lands at the end, behind the merged history
+        $repository->append($taskUid, 0, ['role' => 'user', 'content' => 'next follow-up']);
+        $contents = array_column($repository->findByTask($taskUid), 'content');
+        self::assertSame('next follow-up', end($contents));
+
+        // running the wizard again changes nothing
+        self::assertTrue($wizard->executeUpdate());
+        self::assertCount(6, $this->getMessageRows($taskUid));
+    }
+
+    public function testMigratesEveryTaskOneByOne(): void
+    {
+        $this->addLegacyColumn();
+        $first = $this->insertLegacyTask([['role' => 'user', 'content' => 'task one']]);
+        $broken = $this->insertRawLegacyValue('"not a message list"');
+        $second = $this->insertLegacyTask([
+            ['role' => 'user', 'content' => 'task two'],
+            ['role' => 'assistant', 'content' => str_repeat('x', 200000)],
+        ]);
 
         self::assertTrue($this->createWizard()->executeUpdate());
 
-        $messages = $this->getMessageRows($taskUid);
-        self::assertCount(1, $messages);
-        self::assertSame('already migrated', $messages[0]['content']);
-        // legacy value stays for manual comparison
-        self::assertNotNull($this->getTaskRow($taskUid)['messages']);
+        self::assertSame(['task one'], array_column($this->getMessageRows($first), 'content'));
+        self::assertCount(2, $this->getMessageRows($second));
+        self::assertSame(200000, strlen((string)$this->getMessageRows($second)[1]['content']));
+        self::assertNull($this->getTaskRow($first)['messages']);
+        self::assertNull($this->getTaskRow($second)['messages']);
+        self::assertSame('"not a message list"', $this->getTaskRow($broken)['messages']);
     }
 }
