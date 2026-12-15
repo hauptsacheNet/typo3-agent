@@ -301,6 +301,10 @@ Each conversation turn is persisted as a `tx_agent_message` record (role, conten
 
 Versions that stored the whole conversation in a `tx_agent_task.messages` JSON column are migrated by the **"Migrate agent task chat histories to tx_agent_message records"** upgrade wizard (`agent_migrateTaskMessages`). Run the database schema update first (it leaves the legacy `messages` column untouched — the new counter is deliberately named `chat_messages`), then execute the wizard in the Install Tool or via `bin/typo3 upgrade:run agent_migrateTaskMessages`. Afterwards the emptied `messages` column can be removed via the database analyzer.
 
+### Upgrading: instructions module
+
+The agent instructions used to be shown inside the task module and now have a submodule of their own, **AI Agent › Instructions** (`agent_instructions`). The **"Grant the new AI Agent › Instructions module…"** upgrade wizard (`agent_grantInstructionsModule`) adds it to every backend group and user that may access **AI Agent › Tasks**, so editors keep seeing the instructions. Run it in the Install Tool or via `bin/typo3 upgrade:run agent_grantInstructionsModule`. Revoke the module afterwards from groups that should not see the instructions.
+
 
 ## Development
 
