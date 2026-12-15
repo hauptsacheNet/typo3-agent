@@ -12,9 +12,10 @@ An AI assistant for TYPO3 editors. Editors describe a task in plain language —
 ## Requirements
 
 - TYPO3 13.4 LTS or 14.3
-- PHP 8.1 or newer
+- PHP 8.2 or newer
 - `EXT:workspaces` (core extension, required)
 - [`hn/typo3-mcp-server`](https://github.com/hauptsacheNet/typo3-mcp-server) — installed automatically as a dependency; it provides the tools the agent uses to read and write TYPO3 data
+- Optional: `smalot/pdfparser`, `phpoffice/phpword`, `phpoffice/phpspreadsheet` and `phpoffice/phppresentation` for reading PDFs, text documents, spreadsheets and presentations (see [Attachments & Multimodal](#attachments--multimodal))
 - An API key for an OpenAI-compatible LLM provider (we recommend [OpenRouter](https://openrouter.ai))
 
 ## Quick start
@@ -28,7 +29,7 @@ composer require hn/typo3-agent
 vendor/bin/typo3 extension:setup
 ```
 
-`extension:setup` creates the database tables. In classic (non-composer) installations, install the extension from the TER via the Extension Manager instead. For non-composer TYPO3 installations the TER package bundles the required PHP libraries (PhpOffice, `smalot/pdfparser`); a fallback autoloader in `ext_localconf.php` loads them when no composer autoloader has already provided them.
+`extension:setup` creates the database tables. In classic (non-composer) installations, install the extension from the TER via the Extension Manager instead. For non-composer TYPO3 installations the TER package bundles the optional PHP libraries (PhpOffice, `smalot/pdfparser`); a fallback autoloader in `ext_localconf.php` loads them when no composer autoloader has already provided them.
 
 ### 2. Get an API key
 
@@ -142,6 +143,17 @@ Files can be dragged onto the composer or picked via the file browser. The chat 
 | Spreadsheet | XLSX, ODS, XLS, CSV | 25 MB |
 | Document | DOCX, ODT, RTF, TXT, Markdown, HTML | 25 MB |
 | Presentation | PPTX, ODP | 25 MB |
+
+Images and plain text (TXT, Markdown, HTML) work out of the box. Every other format needs an optional package, so a Composer installation only pulls in what it uses:
+
+```bash
+composer require smalot/pdfparser            # PDFs
+composer require phpoffice/phpword           # DOCX, ODT, RTF
+composer require phpoffice/phpspreadsheet    # spreadsheets
+composer require phpoffice/phppresentation   # presentations (also installs PhpSpreadsheet)
+```
+
+Without them, the agent reports that the file type cannot be read and names the package to install. The TER package bundles all four. PhpPresentation cannot be installed next to PhpSpreadsheet 5 (required by e.g. powermail) until PhpPresentation releases support for it.
 
 Attachments enter the conversation as multimodal tool messages via the `ReadFile` tool listed under **Architecture** below (image bytes inline, extracted text/pages for PDF and Office files).
 

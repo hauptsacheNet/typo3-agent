@@ -6,6 +6,11 @@ namespace Hn\Agent\Tests\Functional\Service;
 
 use Hn\Agent\Service\DocumentExtractionException;
 use Hn\Agent\Service\DocumentExtractorService;
+use PhpOffice\PhpPresentation\IOFactory as PresentationIOFactory;
+use PhpOffice\PhpSpreadsheet\IOFactory as SpreadsheetIOFactory;
+use PhpOffice\PhpWord\IOFactory as WordIOFactory;
+use PHPUnit\Framework\Attributes\RequiresMethod;
+use Smalot\PdfParser\Parser as PdfParser;
 use TYPO3\CMS\Core\Resource\File;
 use TYPO3\TestingFramework\Core\Functional\FunctionalTestCase;
 
@@ -39,6 +44,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
     // PDF
     // -----------------------------------------------------------------
 
+    #[RequiresMethod(PdfParser::class, 'parseContent')]
     public function testPdfPageCount(): void
     {
         $file = $this->fixtureFile('document.pdf', 'application/pdf');
@@ -46,6 +52,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
         self::assertSame(2, $this->extractor->getPdfPageCount($file));
     }
 
+    #[RequiresMethod(PdfParser::class, 'parseContent')]
     public function testExtractsSinglePdfPage(): void
     {
         $file = $this->fixtureFile('document.pdf', 'application/pdf');
@@ -60,6 +67,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
         self::assertStringNotContainsString('Zweiter Abschnitt', $result['text']);
     }
 
+    #[RequiresMethod(PdfParser::class, 'parseContent')]
     public function testExtractsPdfPageRangeToEnd(): void
     {
         $file = $this->fixtureFile('document.pdf', 'application/pdf');
@@ -71,6 +79,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
         self::assertStringNotContainsString('Seite eins', $result['text']);
     }
 
+    #[RequiresMethod(PdfParser::class, 'parseContent')]
     public function testPdfRangeIsClampedToDocument(): void
     {
         $file = $this->fixtureFile('document.pdf', 'application/pdf');
@@ -82,6 +91,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
         self::assertStringContainsString('Seite zwei', $result['text']);
     }
 
+    #[RequiresMethod(PdfParser::class, 'parseContent')]
     public function testBrokenPdfThrowsExtractionException(): void
     {
         $file = $this->createStub(File::class);
@@ -95,6 +105,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
     // Spreadsheet
     // -----------------------------------------------------------------
 
+    #[RequiresMethod(SpreadsheetIOFactory::class, 'createReader')]
     public function testSpreadsheetOutlineListsAllSheets(): void
     {
         $file = $this->fixtureFile('spreadsheet.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -107,6 +118,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
         self::assertSame('Notizen', $outline['sheets'][1]['name']);
     }
 
+    #[RequiresMethod(SpreadsheetIOFactory::class, 'createReader')]
     public function testExtractsSpreadsheetCellsBySheetName(): void
     {
         $file = $this->fixtureFile('spreadsheet.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -120,6 +132,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
         self::assertStringContainsString("Februar\t1500", $result['text']);
     }
 
+    #[RequiresMethod(SpreadsheetIOFactory::class, 'createReader')]
     public function testExtractsSpreadsheetA1RangeSubset(): void
     {
         $file = $this->fixtureFile('spreadsheet.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -131,6 +144,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
         self::assertStringNotContainsString('Februar', $result['text']);
     }
 
+    #[RequiresMethod(SpreadsheetIOFactory::class, 'createReader')]
     public function testExtractsSpreadsheetSheetByZeroBasedIndex(): void
     {
         $file = $this->fixtureFile('spreadsheet.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -141,6 +155,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
         self::assertStringContainsString('Interne Notiz', $result['text']);
     }
 
+    #[RequiresMethod(SpreadsheetIOFactory::class, 'createReader')]
     public function testUnknownSheetNameThrowsExtractionException(): void
     {
         $file = $this->fixtureFile('spreadsheet.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -154,6 +169,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
     // Document (DOCX)
     // -----------------------------------------------------------------
 
+    #[RequiresMethod(WordIOFactory::class, 'load')]
     public function testExtractsDocxText(): void
     {
         $file = $this->fixtureFile('document.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
@@ -167,6 +183,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
         self::assertSame($result['returnedChars'], $result['totalChars']);
     }
 
+    #[RequiresMethod(WordIOFactory::class, 'load')]
     public function testDocxCharOffsetWindowsThroughText(): void
     {
         $file = $this->fixtureFile('document.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
@@ -180,6 +197,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
         self::assertSame($full['totalChars'], $window['totalChars']);
     }
 
+    #[RequiresMethod(WordIOFactory::class, 'load')]
     public function testExtractsEmbeddedDocxImages(): void
     {
         $file = $this->fixtureFile('document.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
@@ -195,6 +213,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
     // Presentation (PPTX)
     // -----------------------------------------------------------------
 
+    #[RequiresMethod(PresentationIOFactory::class, 'createReader')]
     public function testPresentationOutlineListsSlideTitles(): void
     {
         $file = $this->fixtureFile('presentation.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
@@ -207,6 +226,7 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
         self::assertSame('Fazit', $outline['slides'][2]['title']);
     }
 
+    #[RequiresMethod(PresentationIOFactory::class, 'createReader')]
     public function testExtractsSingleSlideWithTitleAndBody(): void
     {
         $file = $this->fixtureFile('presentation.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
@@ -218,6 +238,85 @@ class DocumentExtractorServiceTest extends FunctionalTestCase
         self::assertStringContainsString('Der Markt wächst stetig.', $result['text']);
         self::assertStringNotContainsString('Agenda', $result['text']);
         self::assertStringNotContainsString('Fazit', $result['text']);
+    }
+
+    /**
+     * The parser libraries are only suggested: without them, reading must
+     * fail with an actionable message, not a fatal error.
+     */
+    public function testPdfWithoutPdfParserFailsWithInstallHint(): void
+    {
+        $extractor = new class () extends DocumentExtractorService {
+            public function isPdfSupported(): bool
+            {
+                return false;
+            }
+        };
+        $file = $this->fixtureFile('document.pdf', 'application/pdf');
+
+        $this->expectException(DocumentExtractionException::class);
+        $this->expectExceptionMessage('composer require smalot/pdfparser');
+        $extractor->getPdfPageCount($file);
+    }
+
+    public function testDocumentWithoutPhpWordFailsWithInstallHint(): void
+    {
+        $extractor = new class () extends DocumentExtractorService {
+            public function isDocumentSupported(): bool
+            {
+                return false;
+            }
+        };
+        $file = $this->fixtureFile('document.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+
+        $this->expectException(DocumentExtractionException::class);
+        $this->expectExceptionMessage('composer require phpoffice/phpword');
+        $extractor->extractDocumentText($file, 0, DocumentExtractorService::MAX_OUTPUT_CHARS);
+    }
+
+    public function testDocumentImagesWithoutPhpWordFailWithInstallHint(): void
+    {
+        $extractor = new class () extends DocumentExtractorService {
+            public function isDocumentSupported(): bool
+            {
+                return false;
+            }
+        };
+        $file = $this->fixtureFile('document.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+
+        $this->expectException(DocumentExtractionException::class);
+        $this->expectExceptionMessage('composer require phpoffice/phpword');
+        $extractor->extractDocumentImages($file);
+    }
+
+    public function testSpreadsheetWithoutPhpSpreadsheetFailsWithInstallHint(): void
+    {
+        $extractor = new class () extends DocumentExtractorService {
+            public function isSpreadsheetSupported(): bool
+            {
+                return false;
+            }
+        };
+        $file = $this->fixtureFile('spreadsheet.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+
+        $this->expectException(DocumentExtractionException::class);
+        $this->expectExceptionMessage('composer require phpoffice/phpspreadsheet');
+        $extractor->getSpreadsheetOutline($file);
+    }
+
+    public function testPresentationWithoutPhpPresentationFailsWithInstallHint(): void
+    {
+        $extractor = new class () extends DocumentExtractorService {
+            public function isPresentationSupported(): bool
+            {
+                return false;
+            }
+        };
+        $file = $this->fixtureFile('presentation.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+
+        $this->expectException(DocumentExtractionException::class);
+        $this->expectExceptionMessage('composer require phpoffice/phppresentation');
+        $extractor->getPresentationOutline($file);
     }
 
     // -----------------------------------------------------------------

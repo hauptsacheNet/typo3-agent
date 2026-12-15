@@ -23,8 +23,13 @@ jobs:
           - { typo3: '14.3', php: '8.3' }
           - { typo3: '14.3', php: '8.4' }
           - { typo3: '14.3', php: '8.5' }
+          # The parser libraries are optional (composer "suggest"), so all of
+          # them may be missing. Next to extensions that need PhpSpreadsheet 5
+          # (e.g. powermail), PhpPresentation cannot be installed.
+          - { typo3: '13.4', php: '8.3', optional: 'spreadsheet5', label: ' / PhpSpreadsheet 5, no PhpPresentation' }
+          - { typo3: '14.3', php: '8.4', optional: 'none', label: ' / no optional packages' }
 
-    name: TYPO3 ${{ matrix.typo3 }} / PHP ${{ matrix.php }}
+    name: TYPO3 ${{ matrix.typo3 }} / PHP ${{ matrix.php }}${{ matrix.label }}
 
     steps:
       - name: Check out repository
@@ -44,6 +49,18 @@ jobs:
             "typo3/cms-backend:^${{ matrix.typo3 }}" \
             "typo3/cms-workspaces:^${{ matrix.typo3 }}" \
             "typo3/cms-install:^${{ matrix.typo3 }}"
+
+      - name: Use PhpSpreadsheet 5 without PhpPresentation
+        if: matrix.optional == 'spreadsheet5'
+        run: |
+          composer remove --dev --no-update --no-interaction phpoffice/phppresentation
+          composer require --dev --no-update --no-interaction "phpoffice/phpspreadsheet:^5.10"
+
+      - name: Remove the optional packages
+        if: matrix.optional == 'none'
+        run: >-
+          composer remove --dev --no-update --no-interaction
+          phpoffice/phppresentation phpoffice/phpspreadsheet phpoffice/phpword smalot/pdfparser
 
       - name: Install Composer dependencies
         run: composer update --no-interaction --prefer-dist

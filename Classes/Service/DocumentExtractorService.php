@@ -22,6 +22,7 @@ use PhpOffice\PhpWord\Element\Text as WordText;
 use PhpOffice\PhpWord\Element\TextBreak;
 use PhpOffice\PhpWord\Element\TextRun;
 use PhpOffice\PhpWord\IOFactory as WordIOFactory;
+use PhpOffice\PhpWord\PhpWord;
 use Psr\Log\LoggerAwareInterface;
 use Psr\Log\LoggerAwareTrait;
 use Smalot\PdfParser\Parser as PdfParser;
@@ -102,8 +103,19 @@ class DocumentExtractorService implements LoggerAwareInterface
         ];
     }
 
+    /**
+     * smalot/pdfparser is an optional dependency (see composer.json "suggest").
+     */
+    public function isPdfSupported(): bool
+    {
+        return class_exists(PdfParser::class);
+    }
+
     private function parsePdf(File $file): \Smalot\PdfParser\Document
     {
+        if (!$this->isPdfSupported()) {
+            throw $this->missingPackage('PDF-Dateien', 'smalot/pdfparser');
+        }
         try {
             $parser = new PdfParser();
             return $parser->parseContent($file->getContents());
@@ -183,8 +195,19 @@ class DocumentExtractorService implements LoggerAwareInterface
         }
     }
 
+    /**
+     * PhpSpreadsheet is an optional dependency (see composer.json "suggest").
+     */
+    public function isSpreadsheetSupported(): bool
+    {
+        return class_exists(SpreadsheetIOFactory::class);
+    }
+
     private function loadSpreadsheet(File $file, bool $readDataOnly = true): Spreadsheet
     {
+        if (!$this->isSpreadsheetSupported()) {
+            throw $this->missingPackage('Tabellen (XLSX/ODS/XLS/CSV)', 'phpoffice/phpspreadsheet');
+        }
         $path = $this->localPath($file);
         try {
             $readerType = SpreadsheetIOFactory::identify($path);
@@ -256,11 +279,22 @@ class DocumentExtractorService implements LoggerAwareInterface
         return $this->loadPhpWordText($file, 'Word2007');
     }
 
-    private function loadPhpWordText(File $file, string $readerName): string
+    /**
+     * PhpWord is an optional dependency (see composer.json "suggest").
+     */
+    public function isDocumentSupported(): bool
     {
+        return class_exists(WordIOFactory::class);
+    }
+
+    private function loadPhpWord(File $file, string $readerName): PhpWord
+    {
+        if (!$this->isDocumentSupported()) {
+            throw $this->missingPackage('Textdokumente (DOCX/ODT/RTF)', 'phpoffice/phpword');
+        }
         $path = $this->localPath($file);
         try {
-            $phpWord = WordIOFactory::load($path, $readerName);
+            return WordIOFactory::load($path, $readerName);
         } catch (\Throwable $e) {
             throw new DocumentExtractionException(
                 sprintf('Dokument konnte nicht gelesen werden: %s', $e->getMessage()),
@@ -268,6 +302,11 @@ class DocumentExtractorService implements LoggerAwareInterface
                 $e,
             );
         }
+    }
+
+    private function loadPhpWordText(File $file, string $readerName): string
+    {
+        $phpWord = $this->loadPhpWord($file, $readerName);
         $parts = [];
         foreach ($phpWord->getSections() as $section) {
             $this->collectPhpWordText($section, $parts);
@@ -370,8 +409,19 @@ class DocumentExtractorService implements LoggerAwareInterface
         ];
     }
 
+    /**
+     * PhpPresentation is an optional dependency (see composer.json "suggest").
+     */
+    public function isPresentationSupported(): bool
+    {
+        return class_exists(PresentationIOFactory::class);
+    }
+
     private function loadPresentation(File $file): PhpPresentation
     {
+        if (!$this->isPresentationSupported()) {
+            throw $this->missingPackage('Präsentationen (PPTX/ODP)', 'phpoffice/phppresentation');
+        }
         $path = $this->localPath($file);
         try {
             $mime = strtolower((string)$file->getMimeType());
@@ -466,6 +516,21 @@ class DocumentExtractorService implements LoggerAwareInterface
     // Output budget + range parsing helpers
     // -----------------------------------------------------------------
 
+    /**
+     * The message reaches the agent (and through it the editor), so it says
+     * how to fix the installation instead of surfacing a class-not-found error.
+     */
+    private function missingPackage(string $what, string $package): DocumentExtractionException
+    {
+        return new DocumentExtractionException(sprintf(
+            '%s können nicht gelesen werden: Das optionale Paket %s ist nicht installiert. '
+            . 'Ein Administrator kann es mit "composer require %s" nachinstallieren.',
+            $what,
+            $package,
+            $package,
+        ));
+    }
+
     public function capOutput(string $text, string $continuationHint): string
     {
         if (mb_strlen($text) <= self::MAX_OUTPUT_CHARS) {
@@ -539,16 +604,7 @@ class DocumentExtractorService implements LoggerAwareInterface
             'application/vnd.oasis.opendocument.text' => 'ODText',
             default => 'Word2007',
         };
-        $path = $this->localPath($file);
-        try {
-            $phpWord = WordIOFactory::load($path, $readerName);
-        } catch (\Throwable $e) {
-            throw new DocumentExtractionException(
-                sprintf('Dokument konnte nicht gelesen werden: %s', $e->getMessage()),
-                0,
-                $e,
-            );
-        }
+        $phpWord = $this->loadPhpWord($file, $readerName);
 
         $images = [];
         $index = 0;

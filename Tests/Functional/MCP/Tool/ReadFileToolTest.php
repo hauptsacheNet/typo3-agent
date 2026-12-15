@@ -10,6 +10,11 @@ use Hn\Agent\Service\DocumentExtractorService;
 use Hn\Agent\Service\ImageScalingService;
 use Mcp\Types\ImageContent;
 use Mcp\Types\TextContent;
+use PhpOffice\PhpPresentation\IOFactory as PresentationIOFactory;
+use PhpOffice\PhpSpreadsheet\IOFactory as SpreadsheetIOFactory;
+use PhpOffice\PhpWord\IOFactory as WordIOFactory;
+use PHPUnit\Framework\Attributes\RequiresMethod;
+use Smalot\PdfParser\Parser as PdfParser;
 use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\Localization\LanguageServiceFactory;
 use TYPO3\CMS\Core\Resource\File;
@@ -249,6 +254,7 @@ class ReadFileToolTest extends FunctionalTestCase
     // (regenerate via `php Build/generate-test-fixtures.php`)
     // -----------------------------------------------------------------
 
+    #[RequiresMethod(PdfParser::class, 'parseContent')]
     public function testReadsPdfTextForPageRange(): void
     {
         $tool = $this->buildFixtureTool(701, 'document.pdf', 'application/pdf');
@@ -263,6 +269,7 @@ class ReadFileToolTest extends FunctionalTestCase
         self::assertStringNotContainsString('Seite eins', $text);
     }
 
+    #[RequiresMethod(PdfParser::class, 'parseContent')]
     public function testPdfOutlineReportsPageCount(): void
     {
         $tool = $this->buildFixtureTool(702, 'document.pdf', 'application/pdf');
@@ -275,6 +282,7 @@ class ReadFileToolTest extends FunctionalTestCase
         self::assertStringNotContainsString('Zweiter Abschnitt', $text);
     }
 
+    #[RequiresMethod(PdfParser::class, 'parseContent')]
     public function testPdfImageFormatRejectsMultiPageRange(): void
     {
         $tool = $this->buildFixtureTool(703, 'document.pdf', 'application/pdf');
@@ -285,6 +293,7 @@ class ReadFileToolTest extends FunctionalTestCase
         self::assertStringContainsString('genau eine Seite', $result->content[0]->text);
     }
 
+    #[RequiresMethod(SpreadsheetIOFactory::class, 'createReader')]
     public function testSpreadsheetWithoutSheetReturnsOutline(): void
     {
         $tool = $this->buildFixtureTool(704, 'spreadsheet.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -298,6 +307,7 @@ class ReadFileToolTest extends FunctionalTestCase
         self::assertStringNotContainsString('Januar', $text);
     }
 
+    #[RequiresMethod(SpreadsheetIOFactory::class, 'createReader')]
     public function testSpreadsheetWithSheetAndRangeReturnsCells(): void
     {
         $tool = $this->buildFixtureTool(705, 'spreadsheet.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -311,6 +321,7 @@ class ReadFileToolTest extends FunctionalTestCase
         self::assertStringNotContainsString('Februar', $text);
     }
 
+    #[RequiresMethod(PresentationIOFactory::class, 'createReader')]
     public function testPresentationOutlineListsSlideTitles(): void
     {
         $tool = $this->buildFixtureTool(706, 'presentation.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
@@ -325,6 +336,7 @@ class ReadFileToolTest extends FunctionalTestCase
         self::assertStringNotContainsString('Der Markt wächst stetig.', $text);
     }
 
+    #[RequiresMethod(PresentationIOFactory::class, 'createReader')]
     public function testReadsPresentationSlideRange(): void
     {
         $tool = $this->buildFixtureTool(707, 'presentation.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
@@ -338,6 +350,7 @@ class ReadFileToolTest extends FunctionalTestCase
         self::assertStringNotContainsString('Fazit', $text);
     }
 
+    #[RequiresMethod(WordIOFactory::class, 'load')]
     public function testReadsDocxDocument(): void
     {
         $tool = $this->buildFixtureTool(708, 'document.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
