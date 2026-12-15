@@ -366,4 +366,28 @@ class MigrateTaskMessagesUpdateWizardTest extends FunctionalTestCase
         self::assertNull($this->getTaskRow($second)['messages']);
         self::assertSame('"not a message list"', $this->getTaskRow($broken)['messages']);
     }
+
+    /**
+     * On separate connections the legacy value would be emptied outside the
+     * message transaction, so a failure could lose the conversation. The
+     * wizard must refuse before it writes anything.
+     */
+    public function testRefusesWhenTablesUseDifferentConnections(): void
+    {
+        $this->addLegacyColumn();
+        $messages = [['role' => 'user', 'content' => 'keep me']];
+        $taskUid = $this->insertLegacyTask($messages);
+
+        $dbConfiguration = $GLOBALS['TYPO3_CONF_VARS']['DB'];
+        $GLOBALS['TYPO3_CONF_VARS']['DB']['Connections']['Second'] = $dbConfiguration['Connections']['Default'];
+        $GLOBALS['TYPO3_CONF_VARS']['DB']['TableMapping']['sys_file_reference'] = 'Second';
+        try {
+            self::assertFalse($this->createWizard()->executeUpdate());
+        } finally {
+            $GLOBALS['TYPO3_CONF_VARS']['DB'] = $dbConfiguration;
+        }
+
+        self::assertSame([], $this->getMessageRows($taskUid));
+        self::assertSame($messages, json_decode((string)$this->getTaskRow($taskUid)['messages'], true));
+    }
 }

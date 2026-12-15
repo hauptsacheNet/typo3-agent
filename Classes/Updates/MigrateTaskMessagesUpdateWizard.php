@@ -103,6 +103,17 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
         if ($column === null) {
             return true;
         }
+        if (!$this->tablesShareOneConnection()) {
+            $this->say(sprintf(
+                'Nothing migrated: %s, %s and %s are mapped to different database connections (DB.TableMapping).'
+                . ' The migration of a task must run in one transaction, so map these tables to the same connection'
+                . ' while the wizard runs.',
+                self::TASK_TABLE,
+                self::MESSAGE_TABLE,
+                self::REFERENCE_TABLE,
+            ));
+            return false;
+        }
 
         // Only the UIDs are fetched up front: legacy JSON values can be
         // several megabytes each (base64 images in old tool results), so
@@ -140,6 +151,20 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
     }
 
     /**
+     * All writes for one task (messages, file references, emptying the
+     * legacy value) belong to one transaction. That only holds when the
+     * three tables share a connection: on separate connections the legacy
+     * value would be emptied for good while the messages could still be
+     * rolled back. ConnectionPool hands out one object per connection name.
+     */
+    private function tablesShareOneConnection(): bool
+    {
+        $messageConnection = $this->connectionPool->getConnectionForTable(self::MESSAGE_TABLE);
+        return $this->connectionPool->getConnectionForTable(self::TASK_TABLE) === $messageConnection
+            && $this->connectionPool->getConnectionForTable(self::REFERENCE_TABLE) === $messageConnection;
+    }
+
+    /**
      * @param array<string, mixed> $row
      */
     private function migrateTask(array $row, string $column): bool
@@ -160,7 +185,11 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
         // the legacy conversation, so the legacy messages are inserted in
         // front of them. This cannot duplicate anything: the legacy value is
         // emptied in the same transaction, so a migrated task never comes
-        // back here.
+        // back here. Not covered: a follow-up sent to this very task while
+        // it is being migrated reads its sorting before the shift and can
+        // land in the middle. The window is a few milliseconds per task, so
+        // this is accepted instead of locking every append; the upgrade
+        // notes say to run the wizard right after the schema update.
         $existingCount = $this->countExistingMessages($taskUid);
 
         $pid = (int)$row['pid'];
