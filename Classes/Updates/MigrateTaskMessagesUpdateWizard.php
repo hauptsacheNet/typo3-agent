@@ -138,9 +138,10 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
             if ($row === null) {
                 continue;
             }
-            if ($this->migrateTask($row, $column)) {
+            $result = $this->migrateTask($row, $column);
+            if ($result === true) {
                 $migrated++;
-            } else {
+            } elseif ($result === false) {
                 $skipped++;
             }
             unset($row);
@@ -166,8 +167,11 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
 
     /**
      * @param array<string, mixed> $row
+     * @return bool|null true when migrated, false when left for manual
+     *                   inspection, null when another run migrated the task
+     *                   in the meantime
      */
-    private function migrateTask(array $row, string $column): bool
+    private function migrateTask(array $row, string $column): ?bool
     {
         $taskUid = (int)$row['uid'];
         $messages = json_decode((string)$row[$column], true);
@@ -183,14 +187,11 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
         // wizard ran already has tx_agent_message records: the follow-up
         // user message and the agent's answers to it. Those belong *after*
         // the legacy conversation, so the legacy messages are inserted in
-        // front of them. This cannot duplicate anything: the legacy value is
-        // emptied in the same transaction, so a migrated task never comes
-        // back here. Not covered: a follow-up sent to this very task while
+        // front of them. Not covered: a follow-up sent to this very task while
         // it is being migrated reads its sorting before the shift and can
         // land in the middle. The window is a few milliseconds per task, so
         // this is accepted instead of locking every append; the upgrade
         // notes say to run the wizard right after the schema update.
-        $existingCount = $this->countExistingMessages($taskUid);
 
         $pid = (int)$row['pid'];
         $deleted = (int)$row['deleted'];
@@ -199,6 +200,16 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
         $connection = $this->connectionPool->getConnectionForTable(self::MESSAGE_TABLE);
         $connection->beginTransaction();
         try {
+            // Claim the task first: emptying the legacy value locks the task
+            // row until the commit. A second wizard run that loaded the same
+            // value meanwhile waits here and then finds nothing to claim, so
+            // the history cannot be inserted twice. A rollback restores the
+            // value. The existing messages are counted under that lock.
+            if (!$this->claimLegacyValue($taskUid, $column)) {
+                $connection->rollBack();
+                return null;
+            }
+            $existingCount = $this->countExistingMessages($taskUid);
             if ($existingCount > 0) {
                 $this->shiftExistingMessages($taskUid, count($messages) * 256);
             }
@@ -268,7 +279,7 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
 
             $this->connectionPool->getConnectionForTable(self::TASK_TABLE)->update(
                 self::TASK_TABLE,
-                [$column => null, self::COUNTER_COLUMN => $count + $existingCount],
+                [self::COUNTER_COLUMN => $count + $existingCount],
                 ['uid' => $taskUid],
             );
 
@@ -304,6 +315,20 @@ final class MigrateTaskMessagesUpdateWizard implements UpgradeWizardInterface, C
             ->executeQuery()
             ->fetchAssociative();
         return $row === false ? null : $row;
+    }
+
+    private function claimLegacyValue(int $taskUid, string $column): bool
+    {
+        $qb = $this->connectionPool->getQueryBuilderForTable(self::TASK_TABLE);
+        $qb->getRestrictions()->removeAll();
+        return $qb
+            ->update(self::TASK_TABLE)
+            ->set($column, 'NULL', false)
+            ->where(
+                $qb->expr()->eq('uid', $qb->createNamedParameter($taskUid, ParameterType::INTEGER)),
+                $qb->expr()->isNotNull($column),
+            )
+            ->executeStatement() > 0;
     }
 
     /**

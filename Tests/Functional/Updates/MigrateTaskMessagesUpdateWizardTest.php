@@ -390,4 +390,32 @@ class MigrateTaskMessagesUpdateWizardTest extends FunctionalTestCase
         self::assertSame([], $this->getMessageRows($taskUid));
         self::assertSame($messages, json_decode((string)$this->getTaskRow($taskUid)['messages'], true));
     }
+
+    /**
+     * Two overlapping wizard runs: run B loaded the legacy value before run A
+     * committed. When B gets to migrate it, the value is already claimed, so
+     * B must neither insert the history a second time nor touch the task.
+     */
+    public function testRunWithStaleLegacyValueDoesNotDuplicateHistory(): void
+    {
+        $this->addLegacyColumn();
+        $taskUid = $this->insertLegacyTask([
+            ['role' => 'user', 'content' => 'legacy question'],
+            ['role' => 'assistant', 'content' => 'legacy answer'],
+        ]);
+        $repository = new AgentMessageRepository($this->connectionPool);
+        $repository->append($taskUid, 0, ['role' => 'user', 'content' => 'follow-up']);
+        $staleRow = $this->getTaskRow($taskUid);
+
+        $runB = $this->createWizard();
+        self::assertTrue($this->createWizard()->executeUpdate());
+        $result = (new \ReflectionMethod($runB, 'migrateTask'))->invoke($runB, $staleRow, 'messages');
+
+        self::assertNull($result);
+        self::assertSame(
+            ['legacy question', 'legacy answer', 'follow-up'],
+            array_column($this->getMessageRows($taskUid), 'content'),
+        );
+        self::assertSame(3, (int)$this->getTaskRow($taskUid)['chat_messages']);
+    }
 }
