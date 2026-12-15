@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Hn\Agent\Controller;
 
 use Doctrine\DBAL\ParameterType;
-use Hn\Agent\Domain\AgentInstructionRepository;
 use Hn\Agent\Domain\AgentMessageRepository;
 use Hn\Agent\Domain\AgentTaskRepository;
 use Hn\Agent\Domain\TaskStatus;
@@ -55,21 +54,20 @@ class ChatController
         private readonly PageRepository             $pageRepository,
         private readonly ConnectionPool             $connectionPool,
         private readonly PromptRenderer             $promptRenderer,
-        private readonly AgentInstructionRepository $instructionRepository,
     )
     {
     }
 
     /**
-     * Route web_typo3_agent_tasks — the module entry point, opened via the
-     * "Agent Tasks" entry in the Web module menu (with the page tree
-     * providing ?id=<pageId>).
+     * Route web_typo3_agent_tasks — the module entry point, opened via
+     * "AI Agent › Tasks" in the module menu (with the page tree providing
+     * ?id=<pageId>).
      *
-     * Renders the chat list: tasks on the current page and its subpages,
-     * the prompt box for starting a new chat (posting to {@see newAction}),
-     * and the active instruction records. Admins see all users' tasks with
-     * a creator column and can narrow via ?filterUser=<uid>; non-admins
-     * only ever see their own.
+     * Renders the chat list: tasks on the current page and its subpages and
+     * the prompt box for starting a new chat (posting to {@see newAction}).
+     * Instructions live in their own submodule ({@see InstructionController}).
+     * Admins see all users' tasks with a creator column and can narrow via
+     * ?filterUser=<uid>; non-admins only ever see their own.
      */
     public function indexAction(ServerRequestInterface $request): ResponseInterface
     {
@@ -155,34 +153,9 @@ class ChatController
         $collapsed = [
             'current' => (bool)($collapsedTables['agent-tasks-current'] ?? false),
             'subpages' => (bool)($collapsedTables['agent-tasks-subpages'] ?? false),
-            'instructions' => (bool)($collapsedTables['agent-instructions'] ?? false),
         ];
 
         $this->promptRenderer->registerUploadContext($pageId, '');
-
-        $instructions = $this->instructionRepository->findActive();
-        $canEditInstructions = (bool)$GLOBALS['BE_USER']->check('tables_modify', 'tx_agent_instruction');
-        if ($canEditInstructions) {
-            foreach ($instructions as &$instruction) {
-                $instruction['editUri'] = (string)$this->uriBuilder->buildUriFromRoute('record_edit', [
-                    'edit' => ['tx_agent_instruction' => [$instruction['uid'] => 'edit']],
-                    'returnUrl' => $returnUrl,
-                ]);
-                $instruction['deleteUri'] = (string)$this->uriBuilder->buildUriFromRoute('tce_db', [
-                    'cmd' => ['tx_agent_instruction' => [(int)$instruction['uid'] => ['delete' => 1]]],
-                    'redirect' => $returnUrl,
-                ]);
-            }
-            unset($instruction);
-            // Place new records next to existing ones; fall back to the current page.
-            $newPid = $instructions[0]['pid'] ?? $pageId;
-            $newInstructionUri = (string)$this->uriBuilder->buildUriFromRoute('record_edit', [
-                'edit' => ['tx_agent_instruction' => [$newPid => 'new']],
-                'returnUrl' => $returnUrl,
-            ]);
-        } else {
-            $newInstructionUri = '';
-        }
 
         $workspace = $this->getActiveWorkspaceInfo();
 
@@ -195,9 +168,6 @@ class ChatController
             'workspace' => $workspace,
             'canStartTask' => $this->promptRenderer->userHasWorkspace(),
             'collapsed' => $collapsed,
-            'instructions' => $instructions,
-            'canEditInstructions' => $canEditInstructions,
-            'newInstructionUri' => $newInstructionUri,
             'isAdmin' => $isAdmin,
             'taskCreators' => $taskCreators,
             'filterUserId' => $filterUserId,
