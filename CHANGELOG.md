@@ -44,8 +44,9 @@ and permissions survive the update if you follow these steps in this order.
    > `database:updateschema "*"` of typo3_console), restrict it to safe changes for this update,
    > or the chat histories are lost.
 
-4. **Run the upgrade wizards**, in the Install Tool (*Upgrade › Upgrade Wizard*)
-   or on the command line:
+4. **Run the upgrade wizards** right after the schema update, before editors
+   continue their chats, in the Install Tool (*Upgrade › Upgrade Wizard*) or on
+   the command line:
 
    ```bash
    vendor/bin/typo3 upgrade:run agent_migrateTaskMessages
