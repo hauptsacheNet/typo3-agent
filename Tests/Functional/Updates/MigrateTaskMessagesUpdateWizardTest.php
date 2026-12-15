@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace Hn\Agent\Tests\Functional\Updates;
 
-use Hn\Agent\Domain\AgentMessageRepository;
 use Doctrine\DBAL\ParameterType;
-use Doctrine\DBAL\Types\Types;
+use Hn\Agent\Domain\AgentMessageRepository;
 use Hn\Agent\Updates\MigrateTaskMessagesUpdateWizard;
 use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\Utility\GeneralUtility;
@@ -75,36 +74,45 @@ class MigrateTaskMessagesUpdateWizardTest extends FunctionalTestCase
             instanceof \Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
     }
 
+    /**
+     * Stores the conversation the way v0.0.3 did: its AgentTaskRepository
+     * wrote the array through Doctrine's JSON type, which encodes with these
+     * flags.
+     */
     private function insertLegacyTask(array $messages, string $column = 'messages', int $deleted = 0): int
     {
-        $connection = $this->connectionPool->getConnectionForTable('tx_agent_task');
-        $connection->insert('tx_agent_task', [
-            'pid' => 0,
-            'title' => 'Legacy task',
-            'prompt' => 'prompt',
-            'status' => 2,
-            'deleted' => $deleted,
-            // written exactly like v0.0.3's AgentTaskRepository did
-            $column => $messages,
-        ], [$column => Types::JSON]);
-        return (int)$connection->lastInsertId();
+        return $this->insertLegacyRow(
+            json_encode($messages, JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR),
+            $column,
+            $deleted,
+        );
+    }
+
+    private function insertRawLegacyValue(string $value, string $column = 'messages'): int
+    {
+        return $this->insertLegacyRow($value, $column);
     }
 
     /**
-     * Stores the value verbatim — without an explicit type, TYPO3 would pick
-     * the JSON type from the schema and encode the string a second time.
+     * Writes the legacy value verbatim through the QueryBuilder.
+     * Connection::insert() would convert it based on the cached table schema,
+     * which does not know the column this test added at runtime: TYPO3 13
+     * then binds a PHP array as "Array", TYPO3 14 encodes a string twice.
      */
-    private function insertRawLegacyValue(string $value, string $column = 'messages'): int
+    private function insertLegacyRow(string $value, string $column, int $deleted = 0): int
     {
-        $connection = $this->connectionPool->getConnectionForTable('tx_agent_task');
-        $connection->insert('tx_agent_task', [
-            'pid' => 0,
-            'title' => 'Legacy task',
-            'prompt' => 'prompt',
-            'status' => 2,
-            $column => $value,
-        ], [$column => ParameterType::STRING]);
-        return (int)$connection->lastInsertId();
+        $qb = $this->connectionPool->getQueryBuilderForTable('tx_agent_task');
+        $qb->insert('tx_agent_task')
+            ->values([
+                'pid' => $qb->createNamedParameter(0, ParameterType::INTEGER),
+                'title' => $qb->createNamedParameter('Legacy task'),
+                'prompt' => $qb->createNamedParameter('prompt'),
+                'status' => $qb->createNamedParameter(2, ParameterType::INTEGER),
+                'deleted' => $qb->createNamedParameter($deleted, ParameterType::INTEGER),
+                $column => $qb->createNamedParameter($value),
+            ], false)
+            ->executeStatement();
+        return (int)$this->connectionPool->getConnectionForTable('tx_agent_task')->lastInsertId();
     }
 
     private function insertSysFile(string $name): int
