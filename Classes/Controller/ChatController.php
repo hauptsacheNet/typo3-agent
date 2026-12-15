@@ -20,6 +20,7 @@ use TYPO3\CMS\Backend\Template\ModuleTemplateFactory;
 use TYPO3\CMS\Backend\Utility\BackendUtility;
 use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\Domain\Repository\PageRepository;
+use TYPO3\CMS\Core\Http\JsonResponse;
 use TYPO3\CMS\Core\Http\RedirectResponse;
 use TYPO3\CMS\Core\Imaging\IconFactory;
 use TYPO3\CMS\Core\Imaging\IconSize;
@@ -39,6 +40,8 @@ use TYPO3\CMS\Core\Utility\GeneralUtility;
  *  - web_typo3_agent_tasks       → indexAction (chat list)
  *  - web_typo3_agent_tasks.show  → showAction  (single chat view)
  *  - web_typo3_agent_tasks.new   → newAction   (POST: create chat)
+ *  - web_typo3_agent_tasks.inlineChat → inlineChatAction (JSON: reopen a chat in the prompt card)
+ *  - web_typo3_agent_tasks.recentChats → recentChatsAction (JSON: the prompt card's recent chats)
  */
 #[AsController]
 class ChatController
@@ -322,21 +325,31 @@ class ChatController
      * (system prompt, context, user message with attachments), then
      * redirects to {@see showAction} — where the chat component auto-starts
      * streaming. The agent itself is NOT run here.
+     *
+     * The prompt card embedded in other modules asks for JSON instead
+     * (Accept: application/json): it gets the links of the new chat
+     * ({@see inlineChatPayload}) and runs it in place, so the user stays on
+     * the page they started it from.
      */
     public function newAction(ServerRequestInterface $request): ResponseInterface
     {
         $pageId = $this->getPageId($request);
+        $wantsJson = str_contains($request->getHeaderLine('Accept'), 'application/json');
         $body = (array)$request->getParsedBody();
         $message = trim((string)($body['message'] ?? ''));
         $rawAttachments = $this->attachmentService->parseClientPayload($body['attachments'] ?? null);
         if ($message === '' && $rawAttachments === []) {
-            return new RedirectResponse((string)$this->uriBuilder->buildUriFromRoute('web_typo3_agent_tasks', ['id' => $pageId]));
+            return $wantsJson
+                ? new JsonResponse(['error' => 'Empty message'], 400)
+                : new RedirectResponse((string)$this->uriBuilder->buildUriFromRoute('web_typo3_agent_tasks', ['id' => $pageId]));
         }
 
         $workspaceId = (int)($GLOBALS['BE_USER']->workspace ?? 0);
         if ($workspaceId === 0) {
             // Live workspace blocked server-side too — UI normally prevents reaching this branch.
-            return new RedirectResponse((string)$this->uriBuilder->buildUriFromRoute('web_typo3_agent_tasks', ['id' => $pageId]));
+            return $wantsJson
+                ? new JsonResponse(['error' => 'Tasks cannot be started in the live workspace'], 400)
+                : new RedirectResponse((string)$this->uriBuilder->buildUriFromRoute('web_typo3_agent_tasks', ['id' => $pageId]));
         }
 
         $contextTable = (string)($body['table'] ?? '');
@@ -368,10 +381,76 @@ class ChatController
             $rawAttachments,
         );
 
+        if ($wantsJson) {
+            $task = $this->repository->findByUidForUser($taskUid, $userId, false);
+            return $task !== null
+                ? new JsonResponse($this->inlineChatPayload($task))
+                : new JsonResponse(['error' => 'Task could not be created'], 500);
+        }
+
         return new RedirectResponse((string)$this->uriBuilder->buildUriFromRoute('web_typo3_agent_tasks.show', [
             'task' => $taskUid,
             'id' => $pageId,
         ]));
+    }
+
+    /**
+     * Route web_typo3_agent_tasks.inlineChat — fetched by the prompt card
+     * (Build/Sources/TypeScript/new-task-element.ts) to reopen the chat it
+     * ran in place after the page reloaded to show the agent's changes.
+     */
+    public function inlineChatAction(ServerRequestInterface $request): ResponseInterface
+    {
+        $taskUid = (int)($request->getQueryParams()['task'] ?? 0);
+        $userId = (int)($GLOBALS['BE_USER']->user['uid'] ?? 0);
+        $isAdmin = (bool)($GLOBALS['BE_USER']->user['admin'] ?? false);
+        $task = $taskUid > 0 ? $this->repository->findByUidForUser($taskUid, $userId, $isAdmin) : null;
+        if ($task === null) {
+            return new JsonResponse(['error' => 'Invalid task'], 404);
+        }
+        return new JsonResponse($this->inlineChatPayload($task));
+    }
+
+    /**
+     * Route web_typo3_agent_tasks.recentChats — fetched by the prompt card
+     * to bring its list of recent chats up to date after it created a chat
+     * or a turn ended (new entry, new status).
+     */
+    public function recentChatsAction(ServerRequestInterface $request): ResponseInterface
+    {
+        return new JsonResponse($this->promptRenderer->recentChats());
+    }
+
+    /**
+     * What the prompt card needs to run a chat in place with <hn-agent-chat>:
+     * the same data {@see showAction} hands to that element, plus the link
+     * to the chat in this module.
+     *
+     * @param array<string, mixed> $task tx_agent_task row
+     * @return array<string, mixed>
+     */
+    private function inlineChatPayload(array $task): array
+    {
+        $taskUid = (int)$task['uid'];
+        $pageId = (int)$task['pid'];
+        $routeParameters = ['task' => $taskUid, 'id' => $pageId];
+        $isNewTask = (int)($task['status'] ?? 0) === TaskStatus::Pending->value;
+
+        return [
+            'uid' => $taskUid,
+            'title' => (string)($task['title'] ?? ''),
+            // A pending chat has not run yet: the element starts it and gets
+            // the initial conversation streamed, as in showAction.
+            'isNew' => $isNewTask,
+            'messages' => $isNewTask ? [] : $this->attachmentService->hydrateAttachmentsForClient(
+                $this->messageRepository->findByTask($taskUid),
+            ),
+            'taskWorkspace' => $this->getWorkspaceInfoById((int)($task['workspace_id'] ?? 0)),
+            'activeWorkspace' => $this->getActiveWorkspaceInfo(),
+            'streamUri' => (string)$this->uriBuilder->buildUriFromRoute('web_typo3_agent_tasks.streamMessage', $routeParameters),
+            'cancelUri' => (string)$this->uriBuilder->buildUriFromRoute('web_typo3_agent_tasks.cancelMessage', $routeParameters),
+            'chatUri' => (string)$this->uriBuilder->buildUriFromRoute('web_typo3_agent_tasks.show', $routeParameters),
+        ];
     }
 
     /**

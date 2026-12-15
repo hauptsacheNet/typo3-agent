@@ -24,6 +24,12 @@ return [
                 'target' => ChatController::class . '::newAction',
                 'methods' => ['POST'],
             ],
+            'inlineChat' => [
+                'target' => ChatController::class . '::inlineChatAction',
+            ],
+            'recentChats' => [
+                'target' => ChatController::class . '::recentChatsAction',
+            ],
             'streamMessage' => [
                 'target' => ChatStreamController::class . '::streamMessageAction',
                 'methods' => ['POST'],

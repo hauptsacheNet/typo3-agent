@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Hn\Agent\Tests\Functional\Service;
 
 use Hn\Agent\Service\TaskOriginUriResolver;
+use TYPO3\CMS\Backend\Module\ModuleRegistry;
 use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\Localization\LanguageServiceFactory;
 use TYPO3\CMS\Core\Utility\GeneralUtility;
@@ -75,9 +76,12 @@ class TaskOriginUriResolverTest extends FunctionalTestCase
 
     public function testChatFromTheRecordListLeadsBackToTheListOfThatTable(): void
     {
-        $uri = $this->resolve(1, 'tt_content', 0, '/typo3/module/content/records?id=1&table=tt_content');
+        // The record list lives at /module/web/list in TYPO3 13 and at
+        // /module/content/records in TYPO3 14 (where web_list is an alias).
+        $recordListPath = $this->get(ModuleRegistry::class)->getModule('web_list')->getPath();
+        $uri = $this->resolve(1, 'tt_content', 0, '/typo3' . $recordListPath . '?id=1&table=tt_content');
 
-        self::assertStringContainsString('/module/content/records', $uri);
+        self::assertStringContainsString($recordListPath, $uri);
         self::assertStringContainsString('id=1', $uri);
         self::assertStringContainsString('table=tt_content', $uri);
     }

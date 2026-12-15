@@ -321,6 +321,46 @@ hn-agent-new-task[embedded] {
     .task-form:focus-within {
         box-shadow: 0 0 0 .25rem color-mix(in srgb, var(--hn-agent-accent), transparent 75%);
     }
+
+    /* A chat run in place in the card (new-task-element.ts). */
+    .hn-agent-inline-chat__toolbar {
+        display: flex;
+        align-items: center;
+        gap: .5rem;
+        margin-bottom: .5rem;
+    }
+
+    .hn-agent-inline-chat__title {
+        flex: 1;
+        min-width: 0;
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .hn-agent-inline-chat__notice {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: .75rem;
+        margin-bottom: .5rem;
+    }
+
+    .hn-agent-inline-chat__restoring {
+        display: flex;
+        justify-content: center;
+        padding: 1rem;
+    }
+
+    /* Bounded, so the module below stays in reach; the messages scroll. */
+    hn-agent-chat {
+        height: clamp(20rem, 60vh, 40rem);
+    }
+
+    hn-agent-chat .chat-header {
+        padding: 0;
+    }
 }
 
 /* Clickable choice card rendered from an ```agent-choices``` block */

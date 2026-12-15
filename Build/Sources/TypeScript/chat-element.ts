@@ -122,6 +122,28 @@ export class ChatElement extends LitElement {
     // SseStream's connection_aborted() check on the next flush.
     private abortController: AbortController | null = null;
 
+    // An existing conversation opens scrolled to its end and stays there while
+    // its content still grows (nested elements rendering, images loading),
+    // until the user scrolls up or sends a message.
+    private stickToEnd = false;
+    private stickObserver: ResizeObserver | null = null;
+
+    private onMessagesScroll = (): void => {
+        const container = this.messagesContainerRef.value;
+        if (!this.stickToEnd || !container) return;
+        if (container.scrollHeight - container.scrollTop - container.clientHeight > 40) {
+            this.releaseEnd();
+        }
+    };
+
+    private onMessagesMediaLoad = (): void => {
+        if (this.stickToEnd) this.scrollToEnd();
+    };
+
+    // Number of tracked changes when the current turn started; the
+    // `hn-agent-turn-end` event reports how many the turn added.
+    private changesAtTurnStart = 0;
+
     private composerRef: Ref<MessageComposerElement> = createRef();
     private messagesContainerRef: Ref<HTMLElement> = createRef();
     private latestUserBubbleRef: Ref<HTMLElement> = createRef();
@@ -162,12 +184,54 @@ export class ChatElement extends LitElement {
         }
 
         this.composerRef.value?.focus();
+
+        if (this.messages.length > 0) {
+            void this.stickToEndOfConversation();
+        }
     }
 
     override disconnectedCallback(): void {
         super.disconnectedCallback();
         document.removeEventListener('keydown', this.onKeydownGlobal);
         this.removeEventListener('click', this.onChatImageClick);
+        this.releaseEnd();
+    }
+
+    private async stickToEndOfConversation(): Promise<void> {
+        await this.updateComplete;
+        const container = this.messagesContainerRef.value;
+        if (!container) return;
+        // Bubbles, tool panels and choices are elements of their own that
+        // render after this one.
+        await Promise.all(Array.from(container.querySelectorAll('*'))
+            .map(el => (el as Partial<LitElement>).updateComplete)
+            .filter(Boolean));
+
+        this.stickToEnd = true;
+        container.addEventListener('scroll', this.onMessagesScroll, {passive: true});
+        // `load` does not bubble: listen in the capture phase.
+        container.addEventListener('load', this.onMessagesMediaLoad, true);
+        this.stickObserver = new ResizeObserver(() => {
+            if (this.stickToEnd) this.scrollToEnd();
+        });
+        container.querySelectorAll('.chat-turn').forEach(turn => this.stickObserver?.observe(turn));
+        this.scrollToEnd();
+    }
+
+    private scrollToEnd(): void {
+        const container = this.messagesContainerRef.value;
+        if (container) {
+            container.scrollTop = container.scrollHeight;
+        }
+    }
+
+    private releaseEnd(): void {
+        this.stickToEnd = false;
+        this.stickObserver?.disconnect();
+        this.stickObserver = null;
+        const container = this.messagesContainerRef.value;
+        container?.removeEventListener('scroll', this.onMessagesScroll);
+        container?.removeEventListener('load', this.onMessagesMediaLoad, true);
     }
 
     private isWorkspaceMismatch(): boolean {
@@ -588,6 +652,7 @@ export class ChatElement extends LitElement {
         if (this.isWorkspaceMismatch() || this.loading) return;
         if (!message && attachments.length === 0) return;
 
+        this.releaseEnd();
         this.errorMessage = '';
         this.lastSubmission = {message, attachments};
         const optimistic: ChatMessage = {role: 'user', content: message};
@@ -642,10 +707,17 @@ export class ChatElement extends LitElement {
 
     private finishSend(): void {
         this.loading = false;
-        if (this.errorMessage === '') {
+        const failed = this.errorMessage !== '';
+        if (!failed) {
             this.lastSubmission = null;
         }
         this.composerRef.value?.focus();
+        // Lets a host react to the turn, e.g. the prompt card reloading the
+        // module below it to show what the agent changed.
+        this.dispatchEvent(new CustomEvent('hn-agent-turn-end', {
+            bubbles: true,
+            detail: {changes: this.changes.length - this.changesAtTurnStart, failed},
+        }));
     }
 
     private appendAttachments(formData: FormData, attachments: Attachment[]): void {
@@ -675,6 +747,7 @@ export class ChatElement extends LitElement {
 
     private async sendStreaming(message: string, attachments: Attachment[] = []): Promise<void> {
         this.abortController = new AbortController();
+        this.changesAtTurnStart = this.changes.length;
         try {
             const formData = new FormData();
             formData.append('message', message);

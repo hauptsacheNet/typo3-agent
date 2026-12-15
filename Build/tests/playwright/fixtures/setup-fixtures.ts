@@ -88,4 +88,15 @@ export const test = base.extend<Fixtures>({
   },
 });
 
+/**
+ * An existing conversation opens scrolled to its end. Also checks that it is
+ * long enough to scroll at all, so the check cannot pass by accident.
+ */
+export async function expectChatScrolledToEnd(chat: Locator): Promise<void> {
+  const messages = chat.locator('.chat-messages');
+  await expect.poll(() => messages.evaluate((el) => el.scrollHeight > el.clientHeight + 10)).toBe(true);
+  await expect.poll(() => messages.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight)))
+    .toBeLessThanOrEqual(2);
+}
+
 export { expect };
