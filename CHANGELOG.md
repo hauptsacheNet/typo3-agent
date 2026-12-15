@@ -1,0 +1,161 @@
+# Changelog
+
+All notable changes to this extension are documented here. Versions before
+0.2.0 are listed on the [GitHub releases page](https://github.com/hauptsacheNet/typo3-agent/releases).
+
+## 0.2.0 – unreleased
+
+### Upgrading from 0.0.3
+
+Read this section completely before you update. Your chats, agent instructions
+and permissions survive the update if you follow these steps in this order.
+
+1. **Check for tasks without an owner** (see "Tasks need an owner and a
+   workspace" below). Tasks that would fail after the update can be found with:
+
+   ```sql
+   SELECT uid, title, status FROM tx_agent_task
+   WHERE deleted = 0
+     AND (cruser_id = 0 OR cruser_id NOT IN (SELECT uid FROM be_users WHERE deleted = 0));
+   ```
+
+2. **Update the extension.**
+   - Composer: the parser libraries are no longer installed automatically (see
+     "Reading PDF and Office files" below). Require the ones you need, then update:
+
+     ```bash
+     composer require smalot/pdfparser            # PDFs
+     composer require phpoffice/phpword           # DOCX, ODT, RTF
+     composer require phpoffice/phpspreadsheet    # spreadsheets
+     composer require phpoffice/phppresentation   # presentations (also installs PhpSpreadsheet)
+     composer update hn/typo3-agent hn/typo3-mcp-server --with-dependencies
+     ```
+
+   - Classic installation: update the extension in the Extension Manager. The
+     TER package bundles all parser libraries.
+
+3. **Update the database schema, but do not remove anything yet.** Run
+   `vendor/bin/typo3 extension:setup`, or use *Maintenance › Analyze Database
+   Structure* and apply only the "Add" and "Change" steps.
+
+   > **Warning:** do not run "Remove" or "Drop" steps before step 4. The chat
+   > histories are still stored in the old `tx_agent_task.messages` column. If
+   > your deployment runs a full schema update including drops (for example
+   > `database:updateschema "*"` of typo3_console), restrict it to safe changes for this update,
+   > or the chat histories are lost.
+
+4. **Run the upgrade wizards**, in the Install Tool (*Upgrade › Upgrade Wizard*)
+   or on the command line:
+
+   ```bash
+   vendor/bin/typo3 upgrade:run agent_migrateTaskMessages
+   vendor/bin/typo3 upgrade:run agent_grantInstructionsModule
+   ```
+
+   - `agent_migrateTaskMessages` moves every chat history into the new
+     `tx_agent_message` records. Chats that were already continued after the
+     update keep their old history in front of the new messages.
+   - `agent_grantInstructionsModule` grants the new *AI Agent › Instructions*
+     module to every backend group and user that may use the task module.
+
+5. **Clean up.** Once the wizards ran, the emptied `messages` column can be
+   removed with the "Remove" steps of *Analyze Database Structure*.
+
+### Breaking changes
+
+#### Tasks need an owner and a workspace
+
+In 0.0.3, a task without a valid owner (`cruser_id` 0 or a deleted user) ran as
+a built-in admin in the Live workspace, so its changes went public immediately.
+The same happened when the owner had no workspace. Such tasks are now set to
+*Failed* before the agent starts, with the reason in the task result.
+
+This affects tasks created in the List module before this version (TYPO3 12+
+no longer fills `cruser_id`), backend users without workspace access, and own
+integrations that insert tasks without `cruser_id`. Tasks created in the chat
+module are not affected, and new tasks created in the List module now get their
+creator and workspace automatically.
+
+To run an affected task: set `cruser_id` to an existing backend user, give that
+user access to a workspace, then start it again with
+`vendor/bin/typo3 agent:run --task=<uid>`.
+
+#### Reading PDF and Office files needs optional packages (Composer)
+
+`smalot/pdfparser`, `phpoffice/phpword`, `phpoffice/phpspreadsheet` and
+`phpoffice/phppresentation` moved from `require` to `suggest`. Without them the
+agent reports which package is missing when it is asked to read such a file.
+Images and plain text (TXT, Markdown, HTML) work without extra packages.
+
+This also makes the extension installable next to extensions that need
+PhpSpreadsheet 5, such as powermail
+([#11](https://github.com/hauptsacheNet/typo3-agent/issues/11)). PhpPresentation
+cannot be installed next to PhpSpreadsheet 5 yet, so presentations cannot be read
+in that setup.
+
+#### Agent tools are no longer available to external MCP clients
+
+0.0.3 registered its file tools (`GetFileInfo`, `ReadDocument`, `ReadPdfText`,
+`ReadPresentation`, `ReadSpreadsheet`, `ViewImage`, `ViewPdfPage` and
+`GetInstruction`) in the MCP server of `hn/typo3-mcp-server`, so external MCP
+clients could call them. The agent's tools are now internal to the agent. To
+expose one anyway, tag its service with `mcp.tool` in your own
+`Services.yaml`.
+
+#### Instructions have their own module
+
+The backend module is now a module group **AI Agent** with the submodules
+**Tasks** and **Instructions**. The task module keeps its identifier
+`web_typo3_agent_tasks`, so existing permissions stay valid, but its URL changed
+to `/module/agent/tasks` and old bookmarks no longer work. Run the
+`agent_grantInstructionsModule` wizard (see above) so editors keep seeing the
+instructions.
+
+#### Requirements
+
+- PHP 8.2 or newer (was 8.1).
+- `hn/typo3-mcp-server` 0.6.1 or newer, below 1.0 (was any version).
+
+### Changed configuration
+
+- **Model** is a free-text field now. The default changed from
+  `anthropic/claude-haiku-4.5` to `anthropic/claude-haiku-5.5`. Installations
+  that saved their settings keep the model they stored.
+- **Reasoning effort** is sent in the format of the configured provider:
+  `reasoning: {effort}` for OpenRouter, a top-level `reasoning_effort` for
+  OpenAI, Mistral, Cortecs and unknown hosts. If your provider rejects
+  `reasoning_effort`, set the option to `off`.
+- **Web fetch** is only sent to providers that offer it (currently
+  openrouter.ai, not its regional endpoints). Other providers ignore the setting
+  instead of failing the request.
+- New option **pdfimages Binary Path** enables extracting images from PDFs with
+  poppler-utils `pdfimages`.
+
+### Added
+
+- Chat histories are stored as `tx_agent_message` records with real file
+  references for attachments.
+- One `ReadFile` tool replaces the seven format-specific file tools. It reads
+  images, PDFs (as text or one page as image), spreadsheets, text documents and
+  presentations.
+- `ExtractImages` pulls images embedded in Office files and PDFs into the
+  agent's scratch storage. `PromoteScratchFile` copies scratch files into a
+  public folder when the agent uses them in a record.
+- Uploads from the chat go into a non-public scratch storage under
+  `var/agent-scratch/`. The extension creates the file storage "Agent Scratch"
+  for it on first use.
+- Large images are scaled down before they are sent to the model.
+- The agent can ask questions with clickable choices in the chat.
+- Images in the chat open in a lightbox.
+- Provider profiles for OpenRouter, OpenAI, Mistral and Cortecs.
+- The new-task prompt above the Page module, List module and record forms is a
+  collapsible card. The collapsed state is stored per user.
+
+### Fixed
+
+- The new-task prompt is hidden for users without any workspace instead of
+  asking them to switch to a workspace they cannot select.
+- The workspace overview in the chat no longer fails when a changed record sits
+  on a page that was deleted.
+- The split module layout (chat view) no longer scrolls horizontally on
+  TYPO3 14.3.
