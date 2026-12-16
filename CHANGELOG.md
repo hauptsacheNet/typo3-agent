@@ -58,7 +58,11 @@ and permissions survive the update if you follow these steps in this order.
 
 3. **Update the database schema, but do not remove anything yet.** Run
    `vendor/bin/typo3 extension:setup`, or use *Maintenance › Analyze Database
-   Structure* and apply only the "Add" and "Change" steps.
+   Structure* and apply only the "Add" and "Change" steps. Then flush all
+   caches with `vendor/bin/typo3 cache:flush` (or *Maintenance › Flush TYPO3
+   and PHP Cache*): until then, the backend keeps the labels cached by 0.0.3
+   and shows `LLL:EXT:agent/…` instead of "AI Agent" and "Instructions" in the
+   module menu.
 
    > **Warning:** do not run "Remove" or "Drop" steps before step 4. The chat
    > histories are still stored in the old `tx_agent_task.messages` column. If
