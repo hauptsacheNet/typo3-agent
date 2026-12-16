@@ -74,12 +74,17 @@ jobs:
           TYPO3_API_TOKEN: ${{ secrets.TYPO3_API_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
           RELEASE_BODY: ${{ github.event.release.body }}
+          RELEASE_URL: ${{ github.event.release.html_url }}
         run: |
-          COMMENT_FILE="$(mktemp)"
-          printf '%s' "$RELEASE_BODY" > "$COMMENT_FILE"
+          # TER requires an upload comment. tailor only falls back to its
+          # default when --comment is missing, so an empty release body would
+          # be sent as an empty comment and the upload rejected.
+          COMMENT="$RELEASE_BODY"
+          if [ -z "$(printf '%s' "$COMMENT" | tr -d '[:space:]')" ]; then
+            COMMENT="Release $VERSION: $RELEASE_URL"
+          fi
           php ~/.composer/vendor/bin/tailor ter:publish \
             --path .build/agent \
-            --comment "$(cat "$COMMENT_FILE")" \
+            --comment "$COMMENT" \
             "$VERSION" \
             agent
-          rm -f "$COMMENT_FILE"
