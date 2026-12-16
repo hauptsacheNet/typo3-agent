@@ -80,6 +80,7 @@ and permissions survive the update if you follow these steps in this order.
      update keep their old history in front of the new messages.
    - `agent_grantInstructionsModule` grants the new *AI Agent › Instructions*
      module to every backend group and user that may use the task module.
+     Revoke it afterwards from groups that should not see the instructions.
 
 5. **Clean up.** Once the wizards ran, the emptied `messages` column can be
    removed with the "Remove" steps of *Analyze Database Structure*.

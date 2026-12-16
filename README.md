@@ -297,14 +297,9 @@ These agent tools are registered with a dedicated `agent.tool` DI tag and merged
 
 Each conversation turn is persisted as a `tx_agent_message` record (role, content, tool calls, attachments as `sys_file_reference` rows), linked to its task via the inline `chat_messages` relation. This enables resumability, the SSE streaming loop, and the chat UI's message history.
 
-### Upgrading from the JSON-column era
+## Upgrading
 
-Versions that stored the whole conversation in a `tx_agent_task.messages` JSON column are migrated by the **"Migrate agent task chat histories to tx_agent_message records"** upgrade wizard (`agent_migrateTaskMessages`). Run the database schema update first (it leaves the legacy `messages` column untouched — the new counter is deliberately named `chat_messages`), then execute the wizard in the Install Tool or via `bin/typo3 upgrade:run agent_migrateTaskMessages`. Afterwards the emptied `messages` column can be removed via the database analyzer.
-
-### Upgrading: instructions module
-
-The agent instructions used to be shown inside the task module and now have a submodule of their own, **AI Agent › Instructions** (`agent_instructions`). The **"Grant the new AI Agent › Instructions module…"** upgrade wizard (`agent_grantInstructionsModule`) adds it to every backend group and user that may access **AI Agent › Tasks**, so editors keep seeing the instructions. Run it in the Install Tool or via `bin/typo3 upgrade:run agent_grantInstructionsModule`. Revoke the module afterwards from groups that should not see the instructions.
-
+Upgrade steps and breaking changes are listed per version in [CHANGELOG.md](CHANGELOG.md). Updating from 0.0.3 moves the chat histories into a new table and needs a few steps in a fixed order, so read the 0.2.0 section before you update.
 
 ## Development
 
