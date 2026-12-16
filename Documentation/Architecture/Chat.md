@@ -1,346 +1,412 @@
-# Chat-Architektur — was wird gespeichert, gestreamt, ans LLM geschickt?
+# Chat architecture: what is stored, streamed, and sent to the LLM?
 
-Dieses Dokument beschreibt die typo3-agent Chat-Pipeline aus
-Entwickler-Sicht: Datenmodell, Message-Schema, die drei
-Repräsentationen einer Konversation (DB, LLM, Client-Stream) und den
-zeitlichen Ablauf von „neuer Chat" bis „Antwort fertig".
-
----
-
-## 1. Datenmodell — was lebt in der DB?
-
-Eine Konversation = **ein** Datensatz in `tx_agent_task`. Die
-wichtigsten Felder:
-
-| Spalte           | Typ   | Inhalt |
-|------------------|-------|--------|
-| `prompt`         | text  | Der ursprüngliche User-Text aus dem „Neuer Chat"-Formular (nur Eingabe-Snapshot — wird **nicht** wieder gelesen, sobald `messages` befüllt ist) |
-| `messages`       | json  | Die komplette Konversation als JSON-Array. `NULL` bis der Agent zum ersten Mal läuft. |
-| `status`         | int   | `0` Pending, `1` InProgress, `2` Ended, `3` Failed |
-| `result`         | text  | Finaler Assistant-Text (für Listenansicht) |
-| `cruser_id`      | int   | BE-User, dem der Task gehört |
-| `workspace_id`   | int   | Workspace, in dem der Task läuft |
-| `context_table` / `context_uid` | varchar/int | Datensatz, in dessen Kontext der Chat gestartet wurde |
-| `return_url`     | text  | Backlink zur Ursprungsmaske |
-
-Daneben `tx_agent_task_change` — Audit-Trail für Workspace-Mutationen
-pro Task (für die „Geänderte Records"-Anzeige in der Show-View).
+This document describes the typo3-agent chat pipeline from a developer's
+point of view: the data model, the message schema, the three
+representations of a conversation (DB, LLM, client stream), and the
+sequence from "new chat" to "answer done".
 
 ---
 
-## 2. Das Message-Schema (innerhalb der JSON-Spalte `messages`)
+## 1. Data model: what lives in the database?
 
-Ein Eintrag ist ein assoziatives Array. Felder je nach `role`:
+A conversation is **one** `tx_agent_task` record plus an ordered list of
+`tx_agent_message` records (one per turn).
+
+### `tx_agent_task`: the conversation header
+
+| Column                          | Type         | Content |
+|---------------------------------|--------------|---------|
+| `title`                         | varchar      | First 80 characters of the prompt (or the first attachment's name) |
+| `prompt`                        | text         | The original user text from the "new chat" form. Input snapshot only: the agent never reads it back; the canonical copy is the first `user` message |
+| `status`                        | int          | `TaskStatus`: `0` Pending, `1` InProgress, `2` Ended, `3` Failed, `4` Cancelled |
+| `result`                        | text         | Final assistant text, or `Error: …` (denormalized for the list view) |
+| `cruser_id`                     | int          | Backend user who owns the task. The agent always acts as this user |
+| `workspace_id`                  | int          | Workspace the task runs in. Never 0: Live is rejected |
+| `context_table` / `context_uid` | varchar/int  | Record the chat was started from (page module, record list, FormEngine) |
+| `return_url`                    | text         | Link back to the originating screen |
+| `chat_messages`                 | int          | Inline relation to `tx_agent_message` (`foreign_field = task`, sorted by `sorting`), used by the backend record view. Count column only: `AgentMessageRepository` does not maintain it, and the code always reads messages via `tx_agent_message.task` |
+
+### `tx_agent_message`: one row per conversation turn
+
+| Column         | Type     | Content |
+|----------------|----------|---------|
+| `task`         | int      | UID of the owning `tx_agent_task` |
+| `sorting`      | int      | Insertion order (`max + 256`); messages are loaded `ORDER BY sorting, uid` |
+| `role`         | varchar  | `system` / `user` / `assistant` / `tool` |
+| `content`      | longtext | Plain text. Non-string content would be stored JSON-encoded; in practice it is always text |
+| `reasoning`    | longtext | Assistant reasoning text streamed by the provider (may be empty) |
+| `tool_calls`   | json     | Assistant only: OpenAI-style `tool_calls` array, `NULL` otherwise |
+| `tool_call_id` | varchar  | Tool only: ID of the call this message answers |
+| `tool_name`    | varchar  | Tool only: name of the executed tool |
+| `attachments`  | int      | TCA `type=file`. Files are real `sys_file_reference` rows (`tablenames=tx_agent_message`, `fieldname=attachments`); this column holds their count |
+
+Messages are **append-only**: `AgentMessageRepository::append()` inserts
+a new row, and nothing updates or deletes existing rows. Attachments are
+never stored as bytes on the message. They are `sys_file` UIDs, either
+files the user attached in the composer or binary tool output (e.g.
+images returned by `ReadFile`) that `ToolConverterService` writes into
+the non-public agent scratch storage.
+
+### `tx_agent_task_change`: workspace audit trail
+
+One row per record a tool created/changed in the workspace (`task_uid`,
+`tablename`, `record_uid`, `workspace_record_uid`, `page_id`,
+`workspace_page_id`). Written by `ChangeTracker::track()` after each tool
+call and shown in the "Workspace changes" drawer of the chat view.
+
+### Status transitions
+
+```
+            claim()  (CAS: status != InProgress)
+Pending ─────────────────────────────────► InProgress
+Ended / Failed / Cancelled ──────────────►     │
+        (follow-up message)                    │ TaskStateMachine::trigger()
+                                               │ (CAS: status == InProgress)
+                       ┌───────────────────────┼──────────────────────┐
+                       ▼                       ▼                      ▼
+                    Ended                    Failed               Cancelled
+               (TaskEvent::End)         (TaskEvent::Fail)     (TaskEvent::Cancel,
+                                                               non-admins: own
+                                                               tasks only)
+```
+
+- `AgentTaskRepository::claim()` acquires the lease. Because its predicate is
+  `status != InProgress`, two processes can never run the same task.
+- `TaskStateMachine` only moves a task **out of** InProgress
+  (`AgentTaskRepository::casFromInProgress()`), so a Cancel that arrives
+  first is never overwritten by a later End/Fail.
+- `AgentTaskRepository::reclaimStaleInProgressTasks()` (used by the
+  `agent:run` CLI command) resets InProgress tasks older than a timeout
+  back to Pending.
+
+---
+
+## 2. The message schema (in memory)
+
+`AgentMessageRepository::findByTask()` hydrates rows into associative
+arrays. Optional keys are omitted when empty:
 
 ```
 {
-  role: 'system' | 'user' | 'assistant' | 'tool',
+  uid:            int,                       // tx_agent_message.uid
+  role:           'system' | 'user' | 'assistant' | 'tool',
+  content:        string,
 
-  // gemeinsam
-  content?: string,
+  // assistant only
+  reasoning?:     string,
+  tool_calls?:    [ { id: string, type: 'function',
+                      function: { name: string, arguments: string /* JSON */ } } ],
 
-  // nur user
-  attachments?: [
-    { uid?: int, identifier?: string, name: string,
-      mime_type?: string, unresolvable?: bool }
-  ],
+  // tool only
+  tool_call_id?:  string,
+  tool_name?:     string,
 
-  // nur assistant
-  tool_calls?: [
-    { id: string, type: 'function',
-      function: { name: string, arguments: string /* JSON */ } }
-  ],
-
-  // nur tool
-  tool_call_id?: string,
-  _media?: [
-    { mime: string, data: string /* base64 */, filename?: string }
-  ]
+  // user (composer uploads) or tool (binary tool output)
+  attachments?:   [ int, … ]                  // sys_file UIDs, from sys_file_reference
 }
 ```
 
-Wichtig: `_media` ist ein **interner** Schlüssel. Er wird gespeichert
-(damit Wiederaufnahme funktioniert) und beim Senden an das LLM in einen
-echten Multimodal-Block übersetzt — siehe Abschnitt 3b.
+`append()` takes the same shape (without `uid` and `attachments`). The
+attachments are passed separately as a list of `sys_file` UIDs, and
+`append()` creates the `sys_file_reference` rows itself.
 
 ---
 
-## 3. Drei Sichten derselben Konversation
+## 3. Three views of the same conversation
 
-Das ist der zentrale Trick, der einem leicht den Überblick raubt: **die
-Messages existieren in drei Repräsentationen.** Sie heißen alle
-„messages", sehen aber unterschiedlich aus.
+The same messages exist in three representations. All are called
+"messages", but they look different:
 
 ```
-                ┌─────────────────────────────────┐
-                │   tx_agent_task.messages (DB)   │   ◄── canonical, full fidelity
-                │   strukturierte Felder:         │
-                │   attachments[], tool_calls[],  │
-                │   _media[], tool_call_id        │
-                └─────────────────────────────────┘
-                         │              │
-            ┌────────────┘              └───────────┐
-            ▼                                       ▼
-┌───────────────────────────┐         ┌─────────────────────────────────┐
-│  serializeForLlm()        │         │  SSE-Events (Client)            │
-│  ─ verformt für OpenRouter│         │  ─ inkrementell, Event-basiert  │
-│                           │         │                                 │
-│  attachments → Marker-    │         │  llm_start, content_delta,      │
-│    Block am Content-Ende  │         │  tool_call_delta,               │
-│  _media   → Follow-Up     │         │  assistant_message, tool_start, │
-│    user-Message als       │         │  tool_result, user_message,     │
-│    image_url/file-Block   │         │  change_tracked, done, error    │
-└───────────────────────────┘         └─────────────────────────────────┘
-            ▼                                       ▼
-        OpenRouter                              Browser
-        (Anthropic /                            (chat-element.ts
-         OpenAI compat)                          handleSseEvent)
+              ┌──────────────────────────────────────┐
+              │  tx_agent_message rows (DB)          │  ◄── canonical
+              │  + sys_file_reference (attachments)  │
+              │  AgentMessageRepository::findByTask  │
+              │  → attachments = [sys_file UIDs]     │
+              └──────────────────────────────────────┘
+                     │                        │
+        ┌────────────┘                        └─────────────┐
+        ▼                                                   ▼
+┌───────────────────────────────┐   ┌──────────────────────────────────────┐
+│ MessageLlmSerializer          │   │ AttachmentService::                  │
+│   ::serialize()               │   │   hydrateAttachmentsForClient()      │
+│                               │   │ + SSE events                         │
+│ - drops uid, attachments      │   │                                      │
+│ - images → image_url blocks   │   │ attachments → {uid, identifier,      │
+│   (base64 data URI)           │   │   name, mime_type, size} objects     │
+│ - every attachment → marker   │   │                                      │
+│   block in the text content   │   │ llm_start, content_delta,            │
+│                               │   │ reasoning_delta, tool_call_delta,    │
+│                               │   │ user_message, assistant_message,     │
+│                               │   │ tool_start, tool_result,             │
+│                               │   │ change_tracked, done, error          │
+└───────────────────────────────┘   └──────────────────────────────────────┘
+        ▼                                                   ▼
+  LlmService::chatCompletionStream                      Browser
+  (OpenAI-compatible API,                     (chat-element.ts, handleSseEvent)
+   e.g. OpenRouter)
 ```
 
-### 3a. DB-Sicht (kanonisch)
+### 3a. DB view (canonical)
 
-Was im Feld `messages` steht, ist die Quelle der Wahrheit. Nach jedem
-LLM-Turn und nach jedem Tool-Call wird der ganze Stack via
-`AgentTaskRepository::saveState()` neu geschrieben. Das ist auch der
-Stand, der nach einem Reload der Show-View dem Frontend übergeben wird.
+The `tx_agent_message` rows are the source of truth. Every message is
+written immediately: the assistant reply after each LLM call, each tool
+result after each tool call. `runLoop()` reloads the full history from
+the DB (`findByTask()`) before **every** LLM call, so the LLM always sees
+exactly what is persisted. The show view (`ChatController::showAction`)
+and the final `done` event read the same rows.
 
-Anhänge stehen als **Refs** (`uid`/`identifier`/`name`/`mime_type`)
-drin — **niemals** die Datei-Bytes selbst.
+### 3b. LLM view (`MessageLlmSerializer::serialize`)
 
-### 3b. LLM-Sicht (`AgentService::serializeForLlm`)
+Built transiently before each LLM call and never persisted. Per message:
 
-Das LLM braucht ein leicht anderes Format, weil OpenRouter strikte
-Annahmen zu Multimodal-Content und Tool-Sequenzen hat. Zwei
-Transformationen:
+1. `uid` and `attachments` are removed. All other keys are passed
+   through unchanged, including `reasoning` and `tool_name`.
+2. If the message has attachments, each `sys_file` UID is resolved:
+   - **Inline images** (PNG/JPEG/WebP/GIF up to
+     `AttachmentService::MAX_IMAGE_BYTES`, 5 MB) become an OpenAI-style
+     `{"type":"image_url","image_url":{"url":"data:<mime>;base64,…"}}`
+     block. They still get a marker line flagged as "already inline", so
+     the LLM knows the `sys_file` UID (for `uid_local`, choice UIs, etc.).
+   - **Everything else** (PDF, Office, oversize images, unknown types)
+     gets only a marker line. The LLM must call `ReadFile` to read it.
+   - **Unresolvable** UIDs get a marker saying the file cannot be resolved.
+3. `AttachmentService::mergeMarkersIntoContent()` appends a marker block
+   to the text, introduced by `---` and a short instruction on how to use
+   `ReadFile`. Each line looks like
+   `- sys_file:<uid> — <combined identifier> (<mime>, <note>)`. The
+   instruction and the notes are German strings in the code.
+4. If there are image blocks, `content` becomes an array:
+   `[{type:text, text:<text + markers>}, {type:image_url, …}, …]`.
+   Otherwise `content` stays a plain string.
 
-1. **User-Anhänge → Text-Marker.**
-   Der `attachments[]`-Block wird entfernt und durch einen Text-Anhang
-   im `content` ersetzt:
-   ```
-   ---
-   Angehängte Dateien (Inhalt via ReadFile abrufbar):
-   sys_file:42 — fileadmin/x.png (image/png)
-   ```
-   Das LLM sieht die Dateien also als Hinweis. Wenn es den Inhalt
-   tatsächlich braucht, muss es das `ReadFile`-Tool aufrufen. Damit ist
-   der Datei-Zugriff einheitlich (immer über ein Tool) und große
-   User-Messages bleiben klein.
+This applies to **every role**. A user message with uploaded images and
+a `tool` message whose tool returned images (e.g. `ReadFile` on a PNG)
+are both serialized with inline `image_url` blocks. Tool images do not
+become a separate follow-up message.
 
-2. **Tool-`_media` → eigene Follow-Up-User-Message.**
-   Wenn `ReadFile` auf eine Bilddatei zugreift, liefert das Tool zwei
-   Dinge: eine Text-Repräsentation (für `content`) **und** rohe Bytes
-   (in `_media`). Die Bytes können wegen Provider-Einschränkungen
-   nicht in der `tool`-Message selbst transportiert werden:
+`LlmService::buildRequestBody()` then adds `model`, `stream`, `tools`
+(from `ToolConverterService::convertTools()`), provider server tools, and
+the reasoning settings.
 
-   > OpenAI/OpenRouter verlangen, dass alle `tool`-Messages
-   > unmittelbar hinter ihrer Owner-`assistant`-Message stehen.
-   > Etwas Nicht-Tool dazwischenzuschieben kippt die Sequenz.
+### 3c. Client view (SSE stream)
 
-   Lösung: alle Media-Blöcke einer Tool-Call-Batch werden im
-   `serializeForLlm` gepuffert und **direkt nach** dem letzten
-   Tool-Result der Batch als eigene `user`-Message mit
-   Multimodal-Content-Array ausgegeben:
-   ```json
-   { "role": "user",
-     "content": [
-       {"type":"text","text":"Inhalt der über ReadFile abgerufenen Datei(en):"},
-       {"type":"image_url", "image_url": {"url":"data:image/png;base64,..."}}
-     ] }
-   ```
+The browser receives the conversation as a stream of events rather than
+a snapshot. Events are emitted through the `$progress` callback that
+`ChatStreamController::streamMessageAction` passes to `AgentService::run()`.
+`SseStream` writes each event as `event: <name>` / `data: <json>`.
+Payload attachments are always client-hydrated objects, not bare UIDs.
 
-Diese serialisierte Form ist **transient** — sie wird nur am Call-Site
-des LLM-Aufrufs gebaut und nie persistiert.
+| Event               | Emitted by / when                                                                 | Payload |
+|---------------------|-----------------------------------------------------------------------------------|---------|
+| `llm_start`         | `runLoop`, at the start of each iteration (before the LLM call)                   | `{}` |
+| `content_delta`     | Each streamed text chunk                                                          | `text` |
+| `reasoning_delta`   | Each streamed reasoning chunk                                                     | `text` |
+| `tool_call_delta`   | Each streamed tool-call fragment (the client ignores it)                          | `index`, `id?`, `name?`, `arguments?` |
+| `user_message`      | **Replay only** (`emitInitialContextEvents`): each persisted user message         | `message` |
+| `assistant_message` | After each LLM reply is persisted; also during replay for persisted assistant messages | `message` |
+| `tool_start`        | Before a tool runs; during replay once per `tool_calls` entry                     | `tool_call_id`, `tool_name`, `arguments` |
+| `change_tracked`    | `ChangeTracker::track()` recorded a workspace change (sent **before** `tool_result`) | `tablename`, `record_uid`, `workspace_record_uid`, `page_id`, `workspace_page_id`, `task_uid` |
+| `tool_result`       | After the tool message is persisted; during replay for persisted tool messages    | `tool_call_id`, `tool_name`, `content`, `attachments` |
+| `done`              | `ChatStreamController`, after `run()` returns                                     | `status` (always `2`), `messages` (full hydrated list from the DB) |
+| `error`             | `ChatStreamController`, on an exception, unknown/foreign task, or empty input     | `error`, `status` (`3`) |
 
-### 3c. Client-Sicht (SSE-Stream)
-
-Der Browser bekommt die Konversation nicht als Snapshot, sondern als
-Strom von Events. Jeder Event entspricht einer Zustandsänderung im
-Agenten. Liste aller Event-Typen (siehe `chat-element.ts`
-`handleSseEvent`):
-
-| Event              | Wann                                                                 | Payload (relevante Felder) |
-|--------------------|----------------------------------------------------------------------|----------------------------|
-| `llm_start`        | Vor jedem LLM-Call innerhalb einer Iteration                         | iteration |
-| `content_delta`    | Pro LLM-Stream-Chunk, sobald Text fließt                             | text |
-| `tool_call_delta`  | Pro LLM-Stream-Chunk, der einen Tool-Call enthält                    | (provider-spezifisch) |
-| `assistant_message`| Wenn LLM-Antwort fertig ist (eine pro Iteration). Bei fresh task auch synthetisch mit iteration=-1 für die Pre-Loaded-Context-Tools | message |
-| `tool_start`       | Bevor ein Tool-Call ausgeführt wird (inkl. synthetische GetPage/ReadTable) | tool_call_id, tool_name, arguments |
-| `tool_result`      | Nachdem ein Tool zurückgekehrt ist                                   | tool_call_id, content |
-| `user_message`     | **Nur beim ersten Lauf**: nachdem `buildMessages` die synthetischen Kontext-Calls emittiert hat, materialisiert dieses Event die User-Prompt-Message (damit die Reihenfolge im UI stimmt) | message |
-| `change_tracked`   | Wenn ein Tool einen Workspace-Mutationsdatensatz erzeugt             | tablename, record_uid, … |
-| `done`             | Loop ist beendet                                                     | status, messages (final) |
-| `error`            | Fehler                                                               | error, status |
-
-Der Client baut aus diesen Events seinen eigenen lokalen Message-Stack
-auf, **außer** beim `done`-Event: dort wird der lokale Stack durch das
-authoritative `messages`-Array aus dem Payload ersetzt. Damit ist
-sichergestellt, dass nach Auflage des Streams die Browser-Sicht exakt
-der DB-Sicht entspricht.
+The client builds its own local message list from these events. For a
+follow-up, the user bubble is added optimistically before the request.
+On `done`, the local list is **replaced** by the authoritative `messages`
+payload (after `mergeToolResults()` folds tool messages into their
+assistant's `tool_calls`). After the stream ends, the browser view
+matches the DB view exactly.
 
 ---
 
-## 4. Lebenszyklus einer Konversation
+## 4. Lifecycle of a conversation
 
-Der zeitliche Ablauf, von „User klickt Neu" bis „Antwort fertig":
+All routes are sub-routes of the backend module `web_typo3_agent_tasks`
+(`Configuration/Backend/Modules.php`, path `/module/agent/tasks`; the module
+keeps its historic identifier although it now sits in the *AI Agent* group).
+Attachment preflight and preview live in `Configuration/Backend/AjaxRoutes.php`
+(`AttachmentController`).
 
 ```
-USER (Browser)              HTTP / SSE                SERVER                                LLM
-══════════════              ══════════                ══════                                ═══
+USER (browser)             HTTP / SSE                 SERVER                                  LLM
+══════════════             ══════════                 ══════                                  ═══
 
-(1) POST prompt+attachments ──────────────────►  ChatController::newAction
-    /chat/new                                    │
-    body: {message,table,uid,                    │   attachmentRefs = AgentService::resolveAttachmentRefs(raw)
-           attachments:[json],…}                 │   initial = AgentService::buildInitialMessages(pid, ctxTable, ctxUid, prompt, attachmentRefs)
-                                                 │     ├ GetPage tool (live ausgeführt)
-                                                 │     ├ ReadTable tool
-                                                 │     └ returns
-                                                 │       [ {system},
-                                                 │         {assistant, content:"Ich lade…", tool_calls:[GetPage,ReadTable]},
-                                                 │         {tool, GetPage result},
-                                                 │         {tool, ReadTable result},
-                                                 │         {user, content: prompt, attachments?:[…]} ]
-                                                 │
-                                                 │   AgentTaskRepository::insert
-                                                 │     tx_agent_task.prompt    = "…"
-                                                 │     tx_agent_task.messages  = JSON(initial)
-                                                 │     tx_agent_task.status    = Pending
-                                                 │
-                                                 ▼
-                                              302 → /chat/show?task=N
-                       ◄──────────────────────
+(1) POST prompt+attachments ─────────────────►  ChatController::newAction
+    route …tasks.new                            │   refuses Live workspace (redirect to list)
+    body: {message, table, uid,                 │   AgentTaskRepository::insert(…)  → status = Pending
+           return_url, attachments:"[json]"}    │
+                                                │   AgentService::persistInitialMessages(…)
+                                                │     append {system}   (config systemPrompt
+                                                │                         + instructions + hints)
+                                                │     append {user, prompt} + sys_file_reference rows
+                                                │     run GetPage / ReadTable once (if context exists)
+                                                │     append {assistant, "loading context…",
+                                                │             tool_calls:[GetPage?, ReadTable?]}
+                                                │     append {tool, GetPage result}
+                                                │     append {tool, ReadTable result}
+                                                ▼
+                                              302 → …tasks.show?task=N
+                      ◄──────────────────────
 
 
-(2) GET /chat/show     ─────────────────────►   ChatController::showAction
-                                                 │
-                                                 │   messages = decode(task.messages)
-                                                 │   isNewTask = task.status == Pending → auto-start=1
-                                                 │   → initial-messages an Chat-Element bleibt LEER,
-                                                 │     damit doAutoStart sie via SSE live nachzeichnet
-                                                 │
-                                                 ▼
-                       ◄── HTML mit  <hn-agent-chat
-                                       auto-start="1"
-                                       initial-messages="[]"
-                                       send-uri="..." stream-uri="..." …>
+(2) GET …tasks.show  ───────────────────────►  ChatController::showAction
+                                                │   isNewTask = status == Pending
+                                                │   messages  = isNewTask ? [] : hydrated findByTask()
+                                                ▼
+                      ◄── HTML: <hn-agent-chat auto-start="1"
+                                               initial-messages="[]"
+                                               stream-uri="…streamMessage?task=N"
+                                               cancel-uri="…cancelMessage?task=N" …>
 
 
-(3) JS firstUpdated()
-    doAutoStart()
-    POST /chat/stream  ═════════════════════►   ChatController::streamMessageAction
-    body: {message:""}                           │
-    (empty)                                      │   isInitialProcessing = task.status == Pending
-                                                 │                          && body empty
-                                                 │   ── AgentService::processTask ──
-                                                 │   │
-                                                 │   ├ isFresh = task.status == Pending
-                                                 │   ├ claim() → status=InProgress
-                                                 │   ├ setupBackendUserContext()
-                                                 │   ├ messages = decode(task.messages)
-                                                 │   │   (kein erneuter GetPage/ReadTable —
-                                                 │   │    der Stand stammt aus newAction)
-                                                 │   │
-                                                 │   ├ emitInitialContextEvents()
-       SSE event ◄──────────────────────────  │   │   assistant_message  (iter=-1)
-       SSE event ◄──────────────────────────  │   │   tool_start  (GetPage)
-       SSE event ◄──────────────────────────  │   │   tool_result (GetPage)
-       SSE event ◄──────────────────────────  │   │   tool_start  (ReadTable)
-       SSE event ◄──────────────────────────  │   │   tool_result (ReadTable)
-       SSE event ◄──────────────────────────  │   │   user_message (= prompt)
-                                                 │   │
-                                                 │   └ runLoop():
-                                                 │       LOOP iteration:
-                                                 │         msgsForLlm = serializeForLlm(messages)
-                                                 │              │  (attachments → marker,
-                                                 │              │   _media   → follow-up user msg)
-                                                 │              ▼
-                                                 │         llmService::chatCompletionStream ════════════►  OpenRouter
-       SSE event ◄────  llm_start              │              │                                          (streaming)
-       SSE event ◄────  content_delta (x N)    │              ◄────── tokens ───────────────────────────
-       SSE event ◄────  tool_call_delta (x M)  │              │
-                                                 │         messages[] ← {assistant, content/tool_calls}
-                                                 │         repo.saveState(messages, InProgress)   ◄── PERSIST
-       SSE event ◄────  assistant_message       │
-                                                 │         IF no tool_calls → break LOOP
-                                                 │         FOR each tool_call:
-       SSE event ◄────  tool_start              │           result = executeToolCall(name, args)
-                                                 │           messages[] ← {tool, content, _media?}
-       SSE event ◄────  tool_result             │
-                                                 │           trackChange(taskUid, result)
-       SSE event ◄────  change_tracked          │
-                                                 │         repo.saveState(messages, InProgress)   ◄── PERSIST
-                                                 │       END LOOP
-                                                 │       result = lastAssistant.content
-                                                 │       repo.saveState(messages, Ended, result) ◄── PERSIST
-       SSE event ◄────  done {messages: [...]}   ─────────────────────────────────────────
-       (client replaces local stack with payload)
+(3) firstUpdated() → doAutoStart()
+    (skipped if task workspace ≠ active workspace)
+    POST …streamMessage ═══════════════════►  ChatStreamController::streamMessageAction
+    body: {message:""}                          │   isInitialProcessing = Pending && no message && no attachments
+                                                │   ── AgentService::run(task, null, $send) ──
+                                                │   ├ setupBackendUserContext(cruser_id, workspace_id)
+                                                │   │   (no owner or Live → rejectTask → Failed)
+                                                │   ├ isFresh = status == Pending
+                                                │   ├ claim()  → InProgress
+                                                │   ├ emitInitialContextEvents(findByTask())
+      SSE ◄── user_message                      │   │   (system skipped; no tool is re-executed)
+      SSE ◄── assistant_message (context turn)  │   │
+      SSE ◄── tool_start  × N                   │   │
+      SSE ◄── tool_result × N                   │   │
+                                                │   └ runLoop():
+                                                │       FOR iteration < maxIterations (default 20):
+                                                │         status != InProgress → return (cancelled)
+      SSE ◄── llm_start                         │         messages = findByTask()
+                                                │         payload  = MessageLlmSerializer::serialize(messages)
+                                                │         LlmService::chatCompletionStream ════════════════►  provider
+      SSE ◄── content_delta / reasoning_delta   │              ◄──────── streamed chunks ──────────────────
+      SSE ◄── tool_call_delta                   │
+                                                │         append {assistant, content, reasoning?, tool_calls?}  ◄── PERSIST
+      SSE ◄── assistant_message                 │
+                                                │         no tool_calls → break
+                                                │         FOR each tool_call:
+      SSE ◄── tool_start                        │           result = ToolConverterService::executeToolCall()
+      SSE ◄── change_tracked (if any)           │           ChangeTracker::track()  → tx_agent_task_change
+                                                │           append {tool, content, tool_name}
+                                                │                  + result attachments                  ◄── PERSIST
+      SSE ◄── tool_result                       │
+                                                │       END FOR
+                                                │       saveResult(last assistant text)
+                                                │       TaskStateMachine: End  (or Fail when the
+                                                │                          iteration limit was hit)
+      SSE ◄── done {messages:[…]}  ─────────────┘
+      (client replaces its local list with the payload)
 
 
-(4) User schreibt Folge-Nachricht
-    POST /chat/stream  ═════════════════════►   ChatController::streamMessageAction
-    body: {message, attachments: "[json]"}       │   isInitialProcessing = false (status != Pending)
-                                                 │   ── AgentService::continueChat ──
-                                                 │   │   attachmentRefs = resolveAttachmentRefs(raw)
-                                                 │   │   messages = decode(task.messages) ?? []
-                                                 │   │   messages[] ← {user, content, attachments}
-                                                 │   │   repo.saveState(messages, Pending)    ◄── PERSIST
-                                                 │   │   claim()
-                                                 │   └   runLoop()   // identisch zu (3)
-                                                 ▼
+(4) User sends a follow-up
+    POST …streamMessage ═══════════════════►  ChatStreamController::streamMessageAction
+    body: {message, attachments:"[json]"}       │   isInitialProcessing = false
+                                                │   ── AgentService::run(task, message, $send, attachments) ──
+                                                │   ├ setupBackendUserContext(…)
+                                                │   ├ fileUids = resolveClientAttachmentsToFileUids(raw)
+                                                │   ├ append {user, message} + sys_file_reference rows   ◄── PERSIST
+                                                │   ├ claim()  → InProgress  (from Ended/Failed/Cancelled)
+                                                │   └ runLoop()   // identical to (3), no replay
+                                                ▼
 ```
+
+### Cancellation, disconnects, failures
+
+- **Stop button**: the client POSTs to `…cancelMessage` (`keepalive`) and
+  aborts its fetch. `ChatStreamController::cancelMessageAction` fires
+  `TaskEvent::Cancel` (InProgress → Cancelled). `runLoop()` checks the
+  status at the start of each iteration and returns, so a running LLM
+  call or tool call is finished first. Messages persisted so far are
+  kept.
+- **Closing the tab is not a cancel.** `SseStream` sets
+  `ignore_user_abort(true)` and stops writing once the connection is
+  gone. The loop runs to completion and persists everything.
+- **Exceptions** in the loop: `saveResult('Error: …')`, `TaskEvent::Fail`,
+  rethrow. The controller turns this into an SSE `error` event. Request
+  validation errors (invalid task, empty message) are also SSE `error`
+  events, not HTTP errors.
+- **Iteration limit** (`maxIterations` extension setting, default 20): the
+  result is prefixed with `[Agent stopped: …]` and the task ends as
+  Failed. The SSE `done` event is still sent with `status: 2`.
 
 ---
 
-## 5. `isInitialProcessing` — der zentrale Trigger
+## 5. `isInitialProcessing`: the central trigger
 
-In `ChatController::streamMessageAction` entscheidet eine einzige
-Bedingung darüber, ob der Agent „von vorn beginnt" oder „eine
-Folge-Nachricht anhängt":
+In `ChatStreamController::streamMessageAction`, one condition decides
+whether the agent processes a fresh task or appends a follow-up:
 
 ```
 isInitialProcessing := task.status == Pending
-                       && incoming message == ""
-                       && incoming attachments == []
+                       && trim(message) == ""
+                       && attachments == []
 ```
 
-- Treffer (`true`) → `AgentService::processTask` läuft. Es lädt die in
-  `newAction` bereits aufgebaute Initial-Konversation aus
-  `task.messages` und streamt deren synthetische Kontext-Tool-Calls
-  via `emitInitialContextEvents` live an den Client, bevor der
-  LLM-Loop startet.
-- Sonst → `AgentService::continueChat` läuft. Lädt die existierende
-  Konversation, hängt die neue User-Message (optional mit
-  `attachments`) an und führt eine weitere Loop-Iteration aus.
+- `true` → `AgentService::run($taskUid, null, $send)`. The initial
+  conversation that `newAction` persisted is replayed to the client by
+  `emitInitialContextEvents()` (only when the task was Pending before
+  `claim()`), and then the loop starts.
+- `false` with an empty message and no attachments → SSE `error`
+  "Empty message".
+- otherwise → `AgentService::run($taskUid, $message, $send, $attachments)`.
+  The user message is appended first, then `claim()` and the loop run.
 
-Die Initial-Konversation **wird in `newAction` aufgebaut**
-(`AgentService::buildInitialMessages` führt `GetPage`/`ReadTable` einmalig
-aus und schreibt das Ergebnis in `tx_agent_task.messages`). Beim Auto-
-Start läuft also kein erneutes Tool-Execution; `processTask` lädt nur
-und streamt.
+The initial conversation is **built in `newAction`**
+(`AgentService::persistInitialMessages()` runs `GetPage`/`ReadTable` once
+and writes the result to `tx_agent_message`). Auto-start therefore never
+re-executes tools: `run()` only loads and replays.
+
+The `agent:run` CLI command uses the same entry point
+(`run($uid, null, $progress)`) for Pending tasks, without SSE.
 
 ---
 
-## 6. Glossar
+## 6. Upgrading from the JSON column
 
-- **Synthetic context calls** — die `GetPage` / `ReadTable`
-  Tool-Calls, die `buildMessages` **vor** der eigentlichen
-  User-Message als simulierte Assistant-Aktion einfügt, damit das
-  LLM den Arbeitskontext „kennt", ohne dass ein realer Round-Trip
-  nötig war.
-- **`_media`** — interner Schlüssel an Tool-Messages, der rohe
-  Image/PDF-Bytes für späteres Multimodal-Encoding mitführt. Wird
-  in der DB persistiert und beim Senden ans LLM via
-  `serializeForLlm` in eine separate User-Message umgewandelt.
-- **Fresh vs Resume** — entscheidet sich am `task.status`. `Pending`
-  bedeutet „newAction hat den Task gerade angelegt, Agent ist nie
-  gelaufen" → `emitInitialContextEvents` streamt die in `messages`
-  schon persistierte Synthese als SSE-Events. `Ended`/`Failed` → kein
-  Replay; der Client lädt die Messages über `initial-messages`.
-- **emitInitialContextEvents** — replayed die in `newAction`
-  vorbereitete Synthese (synthetischer Assistant-Turn + Tool-Results
-  + User-Message) als SSE-Events, damit die UI sie als Live-
-  Aktivität sieht statt erst nach Reload als Historie.
-- **`buildInitialMessages`** — die Methode, die `newAction` aufruft, um
-  den vollständigen Initial-Stack (System + synthetische Tool-Calls +
-  User-Message mit Attachments) zu bauen. Führt `GetPage`/`ReadTable`
-  live aus und liefert ein fertiges Messages-Array, das `newAction`
-  direkt in `tx_agent_task.messages` persistiert.
+Older versions stored the whole conversation as a JSON array in
+`tx_agent_task.messages`. The upgrade wizard
+`MigrateTaskMessagesUpdateWizard` (`agent_migrateTaskMessages`) converts
+it into `tx_agent_message` rows. It reads the column under its original
+name or as `zzz_deleted_messages`, turns attachment refs into
+`sys_file_reference` rows, flattens multimodal tool content to text,
+derives `tool_name` from the preceding `tool_calls`, fills the
+`chat_messages` counter, and NULLs the legacy value. Each task is migrated
+in one transaction, so the three tables must use the same database
+connection; the wizard refuses to run otherwise. The order of the upgrade
+steps is described in the 0.2.0 section of [CHANGELOG.md](../../CHANGELOG.md).
+
+---
+
+## 7. Glossary
+
+- **Synthetic context turn**: the assistant message with `GetPage` /
+  `ReadTable` `tool_calls` (IDs `page_context_<pid>`,
+  `record_context_<table>_<uid>`) plus its tool results, which
+  `persistInitialMessages()` appends **after** the user prompt. The LLM
+  then "knows" the working context without a real round trip.
+  `ReadTable` is skipped when the context record is the page itself.
+- **Replay** (`emitInitialContextEvents`): streams every persisted
+  non-system message of a Pending task as `user_message` /
+  `assistant_message` / `tool_start` / `tool_result` events. The UI then
+  shows the initial conversation as live activity, and the live and
+  reload renderings are identical. This is why `showAction` leaves
+  `initial-messages` empty for Pending tasks; otherwise the user bubble
+  would appear twice.
+- **Fresh vs. resume**: decided by `task.status` before `claim()`.
+  Pending means the agent has never run (or the task was reclaimed after
+  a timeout), so the history is replayed. Any other status means no
+  replay; the client already has the history via `initial-messages`.
+- **Attachments**: always `sys_file` UIDs linked through
+  `sys_file_reference`. They are turned into `image_url` blocks and
+  markers for the LLM (`MessageLlmSerializer`), and into
+  `{uid, identifier, name, mime_type, size}` objects for the browser
+  (`AttachmentService::hydrateAttachmentsForClient`).
+- **Scratch storage**: non-public FAL storage (`AgentScratchStorage`,
+  `var/agent-scratch/`) for chat uploads and binary tool output. A file
+  must be promoted to a public storage (`PromoteScratchFile`, or
+  automatically when written as a `sys_file_reference`) before a regular
+  record can use it.
+- **Lease**: the InProgress status set by `claim()`. Only the lease
+  holder runs the loop; terminal transitions go through
+  `TaskStateMachine`.

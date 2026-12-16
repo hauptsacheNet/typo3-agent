@@ -329,7 +329,7 @@ class AgentService implements LoggerAwareInterface
                     'tool_name' => 'GetPage',
                     'content' => $pageContext,
                 ];
-                $loadedParts[] = 'Seite #' . $pid;
+                $loadedParts[] = 'page #' . $pid;
             }
         }
 
@@ -359,7 +359,7 @@ class AgentService implements LoggerAwareInterface
         if ($toolCalls !== []) {
             $this->messageRepository->append($taskUid, $pid, [
                 'role' => 'assistant',
-                'content' => 'Ich lade zuerst den aktuellen Arbeitskontext: ' . implode(', ', $loadedParts) . '.',
+                'content' => 'Loading the current context first: ' . implode(', ', $loadedParts) . '.',
                 'tool_calls' => $toolCalls,
             ]);
             foreach ($toolResults as $toolResult) {

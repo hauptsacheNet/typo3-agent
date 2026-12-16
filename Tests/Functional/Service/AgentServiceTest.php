@@ -521,7 +521,7 @@ class AgentServiceTest extends FunctionalTestCase
         self::assertSame('Describe this page', $messages[1]['content']);
         self::assertSame('assistant', $messages[2]['role']);
         self::assertIsString($messages[2]['content']);
-        self::assertStringContainsString('Arbeitskontext', $messages[2]['content']);
+        self::assertStringContainsString('Loading the current context', $messages[2]['content']);
         self::assertStringContainsString('#1', $messages[2]['content']);
         self::assertNotEmpty($messages[2]['tool_calls']);
         self::assertSame('GetPage', $messages[2]['tool_calls'][0]['function']['name']);

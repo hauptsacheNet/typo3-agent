@@ -43,7 +43,7 @@ cleanup() {
 trap cleanup EXIT
 
 cd "${ROOT_DIR}"
-rm -rf var/cache var/log config/system/settings.php config/system/additional.php var/*.db 2>/dev/null || true
+rm -rf var/cache var/log var/agent-scratch config/system/settings.php config/system/additional.php var/*.db 2>/dev/null || true
 
 if [ ! -d vendor ]; then
     echo "Installing composer dependencies..."

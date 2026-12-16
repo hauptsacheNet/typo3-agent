@@ -416,7 +416,20 @@ export class ChatElement extends LitElement {
         `;
     }
 
+    private toolCallIds = new WeakMap<ToolCall, string>();
+
+    /** Unique per tool call, so toggling one call does not toggle the others. */
+    private getToolCallId(tc: ToolCall): string {
+        let id = this.toolCallIds.get(tc);
+        if (!id) {
+            id = `tc-${crypto.randomUUID()}`;
+            this.toolCallIds.set(tc, id);
+        }
+        return id;
+    }
+
     private renderToolCall(tc: ToolCall): TemplateResult {
+        const collapseId = this.getToolCallId(tc);
         const hasResult = tc.result !== undefined;
         const resultText = hasResult ? this.contentText(tc.result!) : '';
         const resultMedia = hasResult ? this.contentMedia(tc.result!) : [];
@@ -426,7 +439,7 @@ export class ChatElement extends LitElement {
 
                     <div class="panel-heading-row">
                         <button class="panel-button collapsed" type="button" data-bs-toggle="collapse"
-                                data-bs-target="#panel-record-collapsed-auto6a3bd0d254d40" aria-expanded="false">
+                                data-bs-target="#${collapseId}" aria-expanded="false" aria-controls="${collapseId}">
                             <div class="panel-title">${tc.function?.name ?? 'unknown'}</div>
                             <span class="caret"></span>
                         </button>
@@ -434,7 +447,7 @@ export class ChatElement extends LitElement {
                     </div>
 
                 </div>
-                <div class="panel-collapse collapse" id="panel-record-collapsed-auto6a3bd0d254d40" style="">
+                <div class="panel-collapse collapse" id="${collapseId}">
                     <div class="panel-body">
                         <strong>Args</strong><br/>
                         <code>${tc.function?.arguments ?? ''}</code>
