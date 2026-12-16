@@ -10,8 +10,8 @@ All notable changes to this extension are documented here. Versions before
 Read this section completely before you update. Your chats, agent instructions
 and permissions survive the update if you follow these steps in this order.
 
-1. **Check for tasks without an owner** (see "Tasks need an owner and a
-   workspace" below). Tasks that would fail after the update can be found with:
+1. **Check task owners and their workspaces** (see "Tasks need an owner and a
+   workspace" below). Tasks without a valid owner fail after the update:
 
    ```sql
    SELECT uid, title, status FROM tx_agent_task
@@ -19,17 +19,39 @@ and permissions survive the update if you follow these steps in this order.
      AND (cruser_id = 0 OR cruser_id NOT IN (SELECT uid FROM be_users WHERE deleted = 0));
    ```
 
+   Tasks whose owner has no workspace fail as well. Admins always get one; for
+   the other owners, this lists the users to check:
+
+   ```sql
+   SELECT DISTINCT u.uid, u.username FROM tx_agent_task t
+   JOIN be_users u ON u.uid = t.cruser_id
+   WHERE t.deleted = 0 AND t.workspace_id = 0 AND u.deleted = 0 AND u.admin = 0;
+   ```
+
+   Each of these users needs write access to a workspace, or access to the
+   *Workspaces* module so the agent can create one. Tasks that are still
+   rejected after the update say so in their result ("would run in the Live
+   workspace"); nothing is changed in Live.
+
 2. **Update the extension.**
-   - Composer: the parser libraries are no longer installed automatically (see
-     "Reading PDF and Office files" below). Require the ones you need, then update:
+   - Composer: raise the version constraint, a plain `composer update` keeps a
+     constraint like `^0.0.3` on 0.0.x. The parser libraries are no longer
+     installed automatically (see "Reading PDF and Office files" below), so
+     require the ones you need in the same command:
 
      ```bash
-     composer require smalot/pdfparser            # PDFs
-     composer require phpoffice/phpword           # DOCX, ODT, RTF
-     composer require phpoffice/phpspreadsheet    # spreadsheets
-     composer require phpoffice/phppresentation   # presentations (also installs PhpSpreadsheet)
-     composer update hn/typo3-agent hn/typo3-mcp-server --with-dependencies
+     composer require "hn/typo3-agent:^0.2" --with-all-dependencies \
+         smalot/pdfparser \
+         phpoffice/phpword \
+         phpoffice/phpspreadsheet \
+         phpoffice/phppresentation
      ```
+
+     `smalot/pdfparser` reads PDFs, `phpoffice/phpword` DOCX, ODT and RTF,
+     `phpoffice/phpspreadsheet` spreadsheets and `phpoffice/phppresentation`
+     presentations (it installs PhpSpreadsheet too). Leave out what you don't
+     need. If your `composer.json` requires `hn/typo3-mcp-server` itself, remove
+     that requirement or make sure it allows 0.6.1 or newer.
 
    - Classic installation: update the extension in the Extension Manager. The
      TER package bundles all parser libraries.
