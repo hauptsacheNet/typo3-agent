@@ -318,3 +318,7 @@ composer test
 The `bin/typo3 agent:repro-multimodal` command (see `Classes/Command/ReproMultimodalCommand.php`) probes which LLM providers accept multimodal tool results — useful when adding or debugging providers.
 
 TER release builds run through `composer build:ter` (see `Build/build-ter.sh`) and a matching GitHub Actions workflow. Functional tests also run in CI across the supported PHP and TYPO3 matrix.
+
+## License
+
+GPL-2.0-or-later, see [LICENSE](LICENSE).
