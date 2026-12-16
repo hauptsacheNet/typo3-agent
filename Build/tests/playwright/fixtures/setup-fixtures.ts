@@ -17,7 +17,7 @@ export class AgentModulePage {
 
   /** Open the task list (index) view. Page uid 1 is the site root from `typo3 setup`. */
   async gotoModule(pageUid = 1): Promise<void> {
-    await this.page.goto(`${config.baseUrl}/typo3/module/web/typo3-agent-tasks?id=${pageUid}`);
+    await this.page.goto(`${config.baseUrl}/typo3/module/agent/tasks?id=${pageUid}`);
     await this.page.waitForLoadState('networkidle');
     await expect(this.frame.locator('.module-body')).toBeVisible();
   }

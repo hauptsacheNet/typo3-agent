@@ -3,9 +3,29 @@
     <file source-language="en" target-language="de" datatype="plaintext" original="EXT:agent/Resources/Private/Language/locallang.xlf" date="2026-05-11T00:00:00Z" product-name="agent">
         <header/>
         <body>
+            <trans-unit id="module.agent.title" resname="module.agent.title">
+                <source>AI Agent</source>
+                <target>KI-Agent</target>
+            </trans-unit>
+            <trans-unit id="module.agent.description" resname="module.agent.description">
+                <source>Tasks and instructions of the AI agent</source>
+                <target>Aufgaben und Anweisungen des KI-Agenten</target>
+            </trans-unit>
+            <trans-unit id="module.instructions.title" resname="module.instructions.title">
+                <source>Instructions</source>
+                <target>Anweisungen</target>
+            </trans-unit>
+            <trans-unit id="module.instructions.description" resname="module.instructions.description">
+                <source>Reusable guidance that shapes how the AI agent works</source>
+                <target>Wiederverwendbare Vorgaben, die steuern, wie der KI-Agent arbeitet</target>
+            </trans-unit>
+            <trans-unit id="instructions.emptyReadOnly" resname="instructions.emptyReadOnly">
+                <source>No instructions have been created yet.</source>
+                <target>Es wurden noch keine Anweisungen angelegt.</target>
+            </trans-unit>
             <trans-unit id="module.title" resname="module.title">
-                <source>AI Tasks</source>
-                <target>KI-Aufgaben</target>
+                <source>Tasks</source>
+                <target>Aufgaben</target>
             </trans-unit>
             <trans-unit id="module.description" resname="module.description">
                 <source>Create and manage AI agent tasks</source>
