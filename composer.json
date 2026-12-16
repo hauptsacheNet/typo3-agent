@@ -1,7 +1,7 @@
 {
     "name": "hn/typo3-agent",
     "type": "typo3-cms-extension",
-    "description": "TYPO3 extension that integrates an AI agent directly into TYPO3, using the MCP ToolRegistry for native tool execution with an OpenAI-compatible LLM API",
+    "description": "AI Agent - TYPO3 extension that integrates an AI agent directly into TYPO3, using the MCP ToolRegistry for native tool execution with an OpenAI-compatible LLM API",
     "license": "GPL-2.0-or-later",
     "authors": [
         {
