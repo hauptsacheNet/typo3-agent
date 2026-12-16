@@ -187,3 +187,8 @@ instructions.
   on a page that was deleted.
 - The split module layout (chat view) no longer scrolls horizontally on
   TYPO3 14.3.
+- TER package: the bundled PDF and Office parsers keep working after the first
+  request. The fallback autoloader was only found while the TYPO3 caches were
+  empty.
+- TER package on TYPO3 14.3: the Extension Manager keeps the dependency on
+  EXT:mcp_server and no longer reads the deprecated `ext_emconf.php`.
