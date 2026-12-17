@@ -381,11 +381,13 @@ it into `tx_agent_message` rows. It reads the column under its original
 name or as `zzz_deleted_messages`, turns attachment refs into
 `sys_file_reference` rows, flattens multimodal tool content to text,
 derives `tool_name` from the preceding `tool_calls`, fills the
-`chat_messages` counter, and NULLs the legacy value. A task whose legacy
-value contains no message object at all is skipped and keeps that value;
-the wizard reports it and still finishes successfully. Entries that are not
-message objects inside an otherwise valid value are dropped without a
-report, so the column should be backed up before the wizard runs. Each task is migrated
+`chat_messages` counter, and NULLs the legacy value. A task is skipped and
+keeps its legacy value when that value is not a non-empty JSON array or
+object, or when none of its entries decodes to an array; the wizard
+reports it and still finishes successfully. Otherwise every entry that
+decodes to an array is migrated, even one that is not a valid message,
+and all other entries are dropped without a report, so the column should
+be backed up before the wizard runs. Each task is migrated
 in one transaction, so the three tables must use the same database
 connection; the wizard refuses to run otherwise. The order of the upgrade
 steps is described in the 0.2.0 section of [CHANGELOG.md](../../CHANGELOG.md).

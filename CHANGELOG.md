@@ -68,8 +68,9 @@ and permissions survive the update if you follow these steps in this order.
 
 4. **Run the upgrade wizards** right after the schema update, before editors
    continue their chats. Back up the `tx_agent_task.messages` column first:
-   in a value that mixes message objects with other entries, the wizard
-   migrates the messages and drops the other entries without reporting them.
+   the wizard migrates every entry of the value that decodes to an array,
+   even one that is not a valid message, and drops all other entries
+   without reporting them.
    Run the wizards in the Install Tool (*Upgrade › Upgrade Wizard*) or on
    the command line:
 
@@ -89,7 +90,8 @@ and permissions survive the update if you follow these steps in this order.
    removed with the "Remove" steps of *Analyze Database Structure*. First check
    the output of `agent_migrateTaskMessages`: it ends with "Migrated N task(s),
    skipped M." and names each skipped task. A task is skipped when its legacy
-   value contains no message object at all; the wizard leaves it in the column.
+   value is not a non-empty JSON array or object, or none of its entries
+   decodes to an array; the wizard leaves such a value in the column.
    Saving those values keeps a copy, but does not restore the chat. To
    restore a skipped task, turn its value into a JSON list of message objects
    (a single object, for example, wrapped in `[ ]`), mark the wizard as undone
