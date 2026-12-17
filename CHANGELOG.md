@@ -191,6 +191,10 @@ instructions.
 
 ### Fixed
 
+- `agent:run` no longer starts a second, concurrent run of a task that is still
+  running. A running task now renews its lease while it works, so
+  `--timeout-seconds` counts from the last activity instead of the start of
+  the run.
 - The new-task prompt is hidden for users without any workspace instead of
   asking them to switch to a workspace they cannot select.
 - The workspace overview in the chat no longer fails when a changed record sits

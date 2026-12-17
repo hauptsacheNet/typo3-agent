@@ -175,6 +175,31 @@ class AgentTaskRepository
     }
 
     /**
+     * Lease heartbeat: bumps `tstamp` of a running task so that
+     * reclaimStaleInProgressTasks() does not mistake an active run for one
+     * whose PHP process died. CAS on `status = InProgress`: a task that was
+     * cancelled, ended or failed in the meantime is left untouched, so a
+     * heartbeat can never revive it.
+     *
+     * Returns nothing on purpose: MySQL reports 0 affected rows when the
+     * value did not change (two heartbeats within the same second), so the
+     * row count says nothing about whether the task is still InProgress.
+     * Callers that need the status must read it.
+     */
+    public function refreshLease(int $taskUid): void
+    {
+        $qb = $this->connectionPool->getQueryBuilderForTable(self::TABLE);
+        $qb
+            ->update(self::TABLE)
+            ->set('tstamp', time(), true, ParameterType::INTEGER)
+            ->where(
+                $qb->expr()->eq('uid', $qb->createNamedParameter($taskUid, ParameterType::INTEGER)),
+                $qb->expr()->eq('status', $qb->createNamedParameter(TaskStatus::InProgress->value, ParameterType::INTEGER)),
+            )
+            ->executeStatement();
+    }
+
+    /**
      * Lease-Akquise: atomar von jedem inaktiven Status nach InProgress.
      * CAS-Prädikat `status != InProgress` verhindert, dass zwei Prozesse
      * denselben Task gleichzeitig bearbeiten. Gibt true zurück, wenn die
