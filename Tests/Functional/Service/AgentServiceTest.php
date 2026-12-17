@@ -140,6 +140,13 @@ class AgentServiceTest extends FunctionalTestCase
         return $this->messageRepository->findByTask($taskUid);
     }
 
+    /**
+     * Arguments of every chatCompletionStream() call made through buildAgentServiceWithMock().
+     *
+     * @var list<array<int, mixed>>
+     */
+    private array $llmCalls = [];
+
     private function makeToolConverterService(): ToolConverterService
     {
         $scratchStorage = new AgentScratchStorage(
@@ -156,6 +163,7 @@ class AgentServiceTest extends FunctionalTestCase
         $llmStub = $this->createStub(LlmService::class);
         $llmStub->method('chatCompletionStream')->willReturnCallback(
             function () use (&$callIndex, $responses) {
+                $this->llmCalls[] = func_get_args();
                 if ($callIndex >= count($responses)) {
                     throw new \RuntimeException('LlmService mock exhausted: no more responses');
                 }
@@ -422,6 +430,32 @@ class AgentServiceTest extends FunctionalTestCase
         self::assertCount(5, $messages);
         self::assertSame('tool', $messages[3]['role']);
         self::assertSame('call_001', $messages[3]['tool_call_id']);
+    }
+
+    public function testAllRequestsOfATaskShareOneSessionId(): void
+    {
+        $taskUid = $this->createTask('Test task', 'Show the page tree');
+
+        $agentService = $this->buildAgentServiceWithMock([
+            [
+                'role' => 'assistant',
+                'content' => null,
+                'tool_calls' => [
+                    [
+                        'id' => 'call_001',
+                        'type' => 'function',
+                        'function' => ['name' => 'GetPageTree', 'arguments' => '{"depth": 1}'],
+                    ],
+                ],
+            ],
+            ['role' => 'assistant', 'content' => 'Done.'],
+        ]);
+        $agentService->run($taskUid);
+
+        self::assertCount(2, $this->llmCalls);
+        $sessionIds = array_map(static fn(array $args): mixed => $args[3] ?? null, $this->llmCalls);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{8}-task-' . $taskUid . '$/', (string)$sessionIds[0]);
+        self::assertSame($sessionIds[0], $sessionIds[1]);
     }
 
     public function testResumeFromExistingMessages(): void

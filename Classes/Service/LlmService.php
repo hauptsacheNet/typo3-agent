@@ -32,14 +32,12 @@ class LlmService implements LoggerAwareInterface
      *
      * @param array $messages The messages array (OpenAI format)
      * @param array $tools    The tools array (OpenAI function calling format)
-     * @param string|null $sessionId Optional conversation identifier, sent as `session_id` so the
-     *                               provider (OpenRouter) can group the requests of one conversation
      * @return array The assistant message from choices[0].message
      * @throws \RuntimeException on HTTP or API errors
      */
-    public function chatCompletion(array $messages, array $tools = [], ?string $modelOverride = null, ?string $sessionId = null): array
+    public function chatCompletion(array $messages, array $tools = [], ?string $modelOverride = null): array
     {
-        $body = $this->buildRequestBody($messages, $tools, false, $modelOverride, $sessionId);
+        $body = $this->buildRequestBody($messages, $tools, false, $modelOverride);
         $response = $this->executeRequest($body, false);
 
         $responseBody = (string)$response->getBody();
@@ -66,7 +64,8 @@ class LlmService implements LoggerAwareInterface
      * $deltaType is one of 'content', 'tool_call', 'finish'.
      *
      * @param callable(string, array): void|null $onDelta
-     * @param string|null $sessionId See chatCompletion()
+     * @param string|null $sessionId Identifies the conversation (one agent task) across requests.
+     *                               Only sent to providers that support it, see ProviderProfile.
      * @return array Aggregated assistant message (role + content + tool_calls)
      * @throws \RuntimeException on HTTP or API errors
      */
@@ -107,11 +106,10 @@ class LlmService implements LoggerAwareInterface
         if (!empty($tools)) {
             $body['tools'] = $tools;
         }
-        if ($sessionId !== null && $sessionId !== '') {
-            // OpenRouter session_id limit is 256 characters
-            $body['session_id'] = mb_substr($sessionId, 0, 256);
-        }
         $profile = ProviderProfile::forApiUrl($config['apiUrl']);
+        if ($profile->supportsSessionId && $sessionId !== null && $sessionId !== '') {
+            $body['session_id'] = $sessionId;
+        }
         $this->applyServerTools($body, $config, $profile);
         $this->applyReasoning($body, $config, $profile);
         return $body;

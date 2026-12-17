@@ -176,6 +176,9 @@ instructions.
 - The agent can ask questions with clickable choices in the chat.
 - Images in the chat open in a lightbox.
 - Provider profiles for OpenRouter, OpenAI, Mistral and Cortecs.
+- Requests to OpenRouter carry a `session_id` per task, so all requests of one
+  task are grouped in the OpenRouter dashboard and routed to the same provider,
+  which improves prompt caching. Other providers do not get the parameter.
 - The new-task prompt above the Page module, List module and record forms is a
   collapsible card. The collapsed state is stored per user.
 
