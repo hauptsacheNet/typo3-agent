@@ -88,7 +88,20 @@ php -r '
     }
     $json["extra"]["typo3/cms"]["version"] = $version;
     $json["extra"]["typo3/cms"]["Package"]["providesPackages"] = $provides;
-    file_put_contents($file, json_encode($json, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+    $encoded = json_encode($json, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+    if (file_put_contents($file, $encoded) !== strlen($encoded)) {
+        fwrite(STDERR, "Error: could not write $file\n");
+        exit(1);
+    }
+    // A failed write only raises a warning, so read the manifest back before it is zipped.
+    $written = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
+    if (($written["extra"]["typo3/cms"]["version"] ?? null) !== $version
+        || ($written["extra"]["typo3/cms"]["Package"]["providesPackages"] ?? null) !== $provides
+        || $provides === []
+    ) {
+        fwrite(STDERR, "Error: $file lacks the version or providesPackages\n");
+        exit(1);
+    }
 ' "$EXTENSION_DIR/composer.json" "$EXTENSION_DIR/Resources/Private/PHP/composer.json" "$VERSION"
 
 ZIP_FILE="$DIST_DIR/${EXTENSION_KEY}_${VERSION}.zip"
