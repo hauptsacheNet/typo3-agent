@@ -22,6 +22,15 @@ class LlmService implements LoggerAwareInterface
      */
     public const DEFAULT_MODEL = 'anthropic/claude-haiku-5.5';
 
+    /**
+     * Upper bound for one streamed LLM response, from the first byte read to
+     * the end of the stream. The 60 s read timeout only catches a silent
+     * connection; a provider or proxy that keeps a stalled response open
+     * with keepalive comments would otherwise hold the task In Progress
+     * (its lease is renewed on every chunk) until the worker dies.
+     */
+    protected int $maxStreamSeconds = 600;
+
     public function __construct(
         private readonly RequestFactory $requestFactory,
         private readonly ExtensionConfiguration $extensionConfiguration,
@@ -217,9 +226,16 @@ class LlmService implements LoggerAwareInterface
         $toolCalls = [];
         $finishReason = null;
         $done = false;
+        $deadline = microtime(true) + $this->maxStreamSeconds;
 
         while (!$done && !$body->eof()) {
             $chunk = $body->read(8192);
+            if (microtime(true) > $deadline) {
+                throw new \RuntimeException(sprintf(
+                    'The LLM response took longer than %d seconds and was aborted.',
+                    $this->maxStreamSeconds,
+                ));
+            }
             if ($chunk === '') {
                 // read() may return '' on a transient pause; loop again until eof()
                 continue;

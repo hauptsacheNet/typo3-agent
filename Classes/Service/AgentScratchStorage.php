@@ -17,9 +17,16 @@ use TYPO3\CMS\Core\Utility\GeneralUtility;
 use TYPO3\CMS\Core\Utility\PathUtility;
 
 /**
- * Non-public FAL storage for agent-generated binary tool outputs
- * (ReadFile-style ImageContent, screenshots, etc.). Lives outside
- * public/ under var/agent-scratch/ so nothing here is ever web-reachable.
+ * Non-public FAL storage for chat uploads and agent-generated binary tool
+ * outputs (ReadFile-style ImageContent, screenshots, etc.), in
+ * var/agent-scratch/ below the project path.
+ *
+ * In Composer installations that folder is outside public/ and cannot be
+ * reached over HTTP. In classic installations the project path is the web
+ * root, so the folder is inside it, and `is_public = 0` only stops FAL from
+ * generating URLs; it does not block direct requests. The base folder
+ * therefore gets a deny-all .htaccess (Apache). Other web servers need an
+ * equivalent rule for var/agent-scratch/ (see README).
  *
  * Files are content-addressed (sha256) per task subfolder — repeated
  * tool outputs with identical bytes reuse the existing sys_file via a
@@ -32,6 +39,23 @@ class AgentScratchStorage
 {
     private const STORAGE_NAME = 'Agent Scratch';
     private const BASE_PATH = 'var/agent-scratch/';
+
+    /**
+     * Written into the base folder. Matters in classic installations, where
+     * var/agent-scratch/ lies inside the web root (see class comment).
+     */
+    private const DENY_ALL_HTACCESS = <<<'HTACCESS'
+        # Written by EXT:agent. Chat uploads and tool output must never be
+        # served directly; the backend reads them through FAL.
+        <IfModule mod_authz_core.c>
+            Require all denied
+        </IfModule>
+        <IfModule !mod_authz_core.c>
+            Order allow,deny
+            Deny from all
+        </IfModule>
+
+        HTACCESS;
 
     private ?ResourceStorage $storage = null;
     private ?int $cachedStorageUid = null;
@@ -251,6 +275,11 @@ XML;
         $absolute = $this->getAbsoluteBasePath();
         if (!is_dir($absolute)) {
             GeneralUtility::mkdir_deep($absolute);
+        }
+        // Checked on every use, so installations whose folder predates the
+        // file get it as well.
+        if (!is_file($absolute . '.htaccess')) {
+            GeneralUtility::writeFile($absolute . '.htaccess', self::DENY_ALL_HTACCESS);
         }
     }
 

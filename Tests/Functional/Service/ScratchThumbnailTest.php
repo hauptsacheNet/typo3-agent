@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Hn\Agent\Tests\Functional\Service;
 
 use Hn\Agent\Service\AgentScratchStorage;
+use TYPO3\CMS\Core\Core\Environment;
 use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\Localization\LanguageServiceFactory;
 use TYPO3\CMS\Core\Resource\ProcessedFile;
@@ -75,5 +76,18 @@ class ScratchThumbnailTest extends FunctionalTestCase
         self::assertTrue($processed->exists(), 'Processed thumbnail file should exist on disk.');
         self::assertGreaterThan(0, (int)$processed->getProperty('width'), 'Thumbnail should have a positive width.');
         self::assertNotSame('', $processed->getContents(), 'Thumbnail bytes should be readable server-side.');
+    }
+
+    public function testScratchFolderDeniesDirectWebAccess(): void
+    {
+        // In classic installations var/agent-scratch/ lies inside the web
+        // root; the deny file keeps Apache from serving chat uploads.
+        $htaccess = Environment::getProjectPath() . '/var/agent-scratch/.htaccess';
+        @unlink($htaccess);
+
+        $this->scratchStorage->store(taskUid: 1, binary: 'hello', mimeType: 'text/plain');
+
+        self::assertFileExists($htaccess);
+        self::assertStringContainsString('Require all denied', (string)file_get_contents($htaccess));
     }
 }

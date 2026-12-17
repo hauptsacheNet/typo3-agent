@@ -89,7 +89,10 @@ Ended / Failed / Cancelled ──────────────►     │
   a CAS on `status = InProgress` and on the `lease_token` that `claim()`
   wrote for this run, so it never revives a cancelled or finished task, and
   a run that was reclaimed cannot keep the lease of the next claim alive. A
-  failed heartbeat is only logged and does not abort the run.
+  failed heartbeat is only logged and does not abort the run. Because
+  keepalives count, a stalled response could hold the lease forever;
+  `LlmService` therefore aborts any single streamed response after
+  10 minutes (`$maxStreamSeconds`), which fails the task.
 - Between two heartbeats, up to 30 seconds plus the gap to the next chunk
   pass while streaming (the 60-second stream read timeout bounds the gap),
   plus the duration of the first tool call after the stream. The timeout of

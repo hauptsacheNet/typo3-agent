@@ -142,6 +142,31 @@ class LlmServiceStreamParsingTest extends FunctionalTestCase
         self::assertGreaterThanOrEqual(4, $activity);
     }
 
+    public function testStreamIsAbortedAfterItsDeadline(): void
+    {
+        // A stalled response that a proxy keeps open with keepalives must not
+        // run (and renew the task lease) forever.
+        $keepalive = ": OPENROUTER PROCESSING\n\n";
+        $parser = $this->buildParser();
+        // A deadline in the past, so the first chunk already exceeds it.
+        (new \ReflectionProperty(LlmService::class, 'maxStreamSeconds'))->setValue($parser, -1);
+
+        $activity = 0;
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('took longer than -1 seconds');
+        try {
+            $parser->parse(
+                $this->chunkedStream(str_repeat($keepalive, 3), strlen($keepalive)),
+                static function (): void {},
+                function () use (&$activity): void {
+                    $activity++;
+                },
+            );
+        } finally {
+            self::assertSame(0, $activity, 'A chunk past the deadline must not renew the lease');
+        }
+    }
+
     public function testToolCallArgumentsAreConcatenatedAcrossChunks(): void
     {
         // First delta has id + name; subsequent deltas carry arguments fragments.

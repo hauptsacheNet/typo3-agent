@@ -191,12 +191,21 @@ instructions.
 
 ### Fixed
 
-- `agent:run` no longer starts a second, concurrent run of a task that is still
-  running. A running task now renews its lease while it works, so
-  `--timeout-seconds` counts from the last activity instead of the start of
-  the run. Keep it well above the longest single tool call plus 90 seconds.
-  The renewal is bound to the run that claimed the task (new column
+- `agent:run` is much less likely to start a second, concurrent run of a task
+  that is still running. A running task now renews its lease while it works,
+  so `--timeout-seconds` counts from the last activity instead of the start
+  of the run. Keep it well above the longest single tool call plus 90
+  seconds: if a tool call or a gap in the AI response lasts longer, a second
+  run can still start while the first one keeps working. The renewal is
+  bound to the run that claimed the task (new column
   `tx_agent_task.lease_token`, added by the schema update).
+- A single AI response is aborted after 10 minutes, and the task fails. Before,
+  a response that a provider or proxy kept open without sending content could
+  keep a task *In Progress* indefinitely.
+- The agent scratch storage (`var/agent-scratch/`, chat uploads and tool
+  output) now contains a `.htaccess` that denies web access. In classic
+  installations this folder lies inside the web root; on web servers other
+  than Apache, deny access to it in the server configuration (see README).
 - The new-task prompt is hidden for users without any workspace instead of
   asking them to switch to a workspace they cannot select.
 - The workspace overview in the chat no longer fails when a changed record sits
