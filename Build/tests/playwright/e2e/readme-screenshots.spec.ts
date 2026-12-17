@@ -8,16 +8,15 @@ import config from '../config';
  * file names. Skipped unless README_SCREENSHOTS=1, so the regular suite does
  * not rewrite the images.
  *
- * Needs the demo content from Build/tests/readme-screenshots-seed.php on a
- * fresh E2E instance. The agent's answers come from the README scenarios in
+ * Needs a fresh E2E instance with the demo content from
+ * Build/tests/readme-screenshots-seed.php and the site name "Example
+ * Packaging". Build/run-e2e.sh sets up both when README_SCREENSHOTS=1 is set:
+ *
+ *   README_SCREENSHOTS=1 Build/run-e2e.sh readme-screenshots
+ *
+ * The agent's answers come from the README scenarios in
  * Build/tests/fake-llm-server.php; the tool calls in them are executed for
  * real, so the workspace changes in the screenshots are genuine.
- *
- *   php Build/tests/readme-screenshots-seed.php <sqlite db>   (after the E2E setup)
- *   cd Build && README_SCREENSHOTS=1 npx playwright test readme-screenshots
- *
- * The published images were taken with $GLOBALS['TYPO3_CONF_VARS']['SYS']['sitename']
- * set to "Example Packaging" instead of the E2E default.
  */
 const imageDir = '../Documentation/Images';
 

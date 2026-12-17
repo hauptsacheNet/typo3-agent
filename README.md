@@ -175,7 +175,7 @@ The extension recognizes these providers by the host in `apiUrl` and sends each 
 
 All settings can be entered in **Settings → Extension Configuration → agent**. To keep the API key out of the database and version control, put them into `config/system/additional.php` instead. Each example below is complete; replace the environment variable with wherever you keep your key.
 
-Provider details (model names, parameters) change often. The notes below were checked against the providers' documentation on **2026-12-14**.
+Provider details (model names, parameters) change often. The notes below were checked against the providers' documentation on **2026-12-14**, the OpenAI and OpenRouter notes again on **2026-12-17**.
 
 #### OpenRouter (default, tested)
 
@@ -199,7 +199,15 @@ $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent'] = array_merge(
 | `anthropic/claude-haiku-5.5` | Default. Fast and cheap, good enough for everyday editing tasks. |
 | `anthropic/claude-sonnet-5.5` | Complex, multi-step tasks where Haiku struggles. |
 
-Any other model from [openrouter.ai/models](https://openrouter.ai/models) with *Tools* support can be used. To keep requests in the EU, use `https://eu.openrouter.ai/api/v1/` (regional endpoints do not offer `webFetch`).
+Any other model from [openrouter.ai/models](https://openrouter.ai/models) with *Tools* support can be used. To keep prompts and answers in Europe, use `https://eu.openrouter.ai/api/v1/`. Note what this does and does not cover ([OpenRouter: in-region routing](https://openrouter.ai/docs/guides/features/in-region-routing)):
+
+- "Europe" means the EU/EEA, the UK and Switzerland, not EU member states only.
+- It needs an OpenRouter Business or Enterprise plan.
+- Only prompt and completion processing stays in the region. Account, billing and security data may be stored or processed in the US.
+- Requests served with your own provider key (BYOK) go to the region of that key's deployment.
+- The regional endpoint does not offer `webFetch`.
+
+If you need EU-only processing, agree on it with OpenRouter at account level before you rely on it.
 
 #### OpenAI
 
@@ -211,18 +219,19 @@ $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent'] = array_merge(
     [
         'apiUrl' => 'https://api.openai.com/v1/',
         'apiKey' => getenv('OPENAI_API_KEY'),
-        'model' => 'gpt-6.2-sol',
-        'reasoningEffort' => 'low',
+        'model' => 'gpt-5.6-terra',
+        'reasoningEffort' => 'off',
         'webFetch' => '0',
     ],
 );
 ```
 
-- `gpt-6.2-sol` is a good balance of quality and price. Use `low` or `medium` as `reasoningEffort`.
-- `gpt-5.4-mini` is the cheaper option. Set `reasoningEffort` to `off`.
-- Do **not** use GPT-6 Astra or GPT-6.1 Sol: according to OpenAI they cannot call tools through the chat-completions API. `gpt-6-luna` only calls tools there with `reasoning_effort: none`, a value this extension cannot send yet.
+- **Expected to work, not regularly tested by us.**
+- This extension calls tools through the Chat Completions API (`/chat/completions`). OpenAI's newer models only call tools through its Responses API, so they cannot be used here directly: GPT-6 Astra, GPT-6.1 Sol and GPT-6.2 Sol/Astra (OpenAI changelog, 2026-11-17). `gpt-6-luna` calls tools in Chat Completions only with `reasoning_effort: none`, a value this extension cannot send yet.
+- `gpt-5.6-terra` with reasoning turned off (`reasoningEffort = off`) is the combination OpenAI's function-calling guide uses for Chat Completions. Other models may work as well; try them on a test page first.
+- To use the newer OpenAI models, route them through OpenRouter instead.
 
-Sources: [OpenAI models](https://developers.openai.com/api/docs/models.md), [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning).
+Sources: [OpenAI changelog](https://developers.openai.com/api/docs/changelog), [function calling guide](https://developers.openai.com/api/docs/guides/function-calling), [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning).
 
 #### mittwald AI Hosting
 
@@ -291,6 +300,7 @@ $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent'] = array_merge(
 
 - Pick a model with tool support (LM Studio shows a hammer icon, Ollama lists them under [ollama.com/search?c=tools](https://ollama.com/search?c=tools)) and, for files, with vision. `qwen3.8:27b` (Ollama) is a good starting point.
 - **TYPO3 in Docker:** inside the container, `localhost` is the container itself. Use `http://host.docker.internal:11434/v1/` (on Linux add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service) and let the model server listen on all interfaces: `OLLAMA_HOST=0.0.0.0:11434` for Ollama, *Serve on Local Network* for LM Studio.
+- **Restrict access first.** Neither server checks the API key by default. Once it listens on all interfaces, anyone who can reach the port can use your model. Before you open the port, make sure only the TYPO3 host or container can reach it, for example with a firewall rule or by binding to the Docker bridge address instead of `0.0.0.0`. Never expose the port to the internet.
 - Start with `reasoningEffort = off`. Ollama accepts `low`/`medium`/`high` as well.
 
 Sources: [LM Studio OpenAI compatibility](https://lmstudio.ai/docs/developer/openai-compat), [Ollama OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility).

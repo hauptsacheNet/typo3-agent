@@ -13,6 +13,10 @@ set -euo pipefail
 #   Build/run-e2e.sh                    # full suite
 #   Build/run-e2e.sh --ui               # Playwright UI mode
 #   Build/run-e2e.sh -g "tool call"     # filter by test title
+#   README_SCREENSHOTS=1 Build/run-e2e.sh readme-screenshots
+#                                       # regenerate the README images in
+#                                       # Documentation/Images/ (seeds demo
+#                                       # content, skipped otherwise)
 #
 # Environment:
 #   TYPO3_E2E_PORT      TYPO3 web server port (default 8080)
@@ -78,6 +82,9 @@ LLM_URL="${LLM_URL}" php -r '
         "reasoningEffort" => "off",
         "webFetch" => false,
     ];
+    if (getenv("README_SCREENSHOTS")) {
+        $s["SYS"]["sitename"] = "Example Packaging";
+    }
     file_put_contents("config/system/settings.php", "<?php\nreturn " . var_export($s, true) . ";\n");
 '
 rm -rf var/cache
@@ -86,6 +93,10 @@ echo "Seeding E2E fixtures (workspace)..."
 # TYPO3 setup derives its own sqlite filename — resolve it from settings.php.
 DB_PATH="$(php -r '$s = include "config/system/settings.php"; echo $s["DB"]["Connections"]["Default"]["path"] ?? "";')"
 php Build/tests/e2e-seed.php "${DB_PATH}"
+if [ -n "${README_SCREENSHOTS:-}" ]; then
+    echo "Seeding README screenshot demo content..."
+    php Build/tests/readme-screenshots-seed.php "${DB_PATH}"
+fi
 
 echo "Starting fake LLM server at ${LLM_URL}..."
 mkdir -p var/log

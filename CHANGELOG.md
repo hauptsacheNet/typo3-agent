@@ -83,7 +83,11 @@ and permissions survive the update if you follow these steps in this order.
      Revoke it afterwards from groups that should not see the instructions.
 
 5. **Clean up.** Once the wizards ran, the emptied `messages` column can be
-   removed with the "Remove" steps of *Analyze Database Structure*.
+   removed with the "Remove" steps of *Analyze Database Structure*. First check
+   the output of `agent_migrateTaskMessages`: it ends with "Migrated N task(s),
+   skipped M." and names each skipped task. Skipped tasks have a legacy value
+   that is not a JSON list of messages; the wizard leaves it in the column.
+   Inspect and save those values before you remove the column.
 
 ### Breaking changes
 

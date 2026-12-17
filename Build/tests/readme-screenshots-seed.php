@@ -8,6 +8,8 @@ declare(strict_types=1);
  *
  *   php Build/tests/readme-screenshots-seed.php <path-to-sqlite.db>
  *
+ * Build/run-e2e.sh runs it when README_SCREENSHOTS=1 is set.
+ *
  * Creates a small page tree and three text elements on the root page, with
  * the fixed uids in README_CONTENT_UIDS: the fake LLM server's README
  * scenarios (fake-llm-server.php) write to exactly these content elements.
@@ -28,6 +30,10 @@ if ($pdo->query("SELECT uid FROM pages WHERE title = 'About us'")->fetchColumn()
     echo "Demo content already present, nothing to do.\n";
     exit(0);
 }
+
+// All writes in one transaction: an interrupted run leaves nothing behind,
+// so the "already present" check above never sees a half-seeded database.
+$pdo->beginTransaction();
 
 // `typo3 setup --create-site` adds a "Welcome" element on the root page;
 // replace it with the demo content below.
@@ -113,5 +119,7 @@ $insert('tx_agent_instruction', [
     'tstamp' => $now,
     'crdate' => $now,
 ]);
+
+$pdo->commit();
 
 echo "Seeded demo pages, 3 content elements and 2 agent instructions.\n";

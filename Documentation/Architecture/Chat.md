@@ -195,7 +195,10 @@ The browser receives the conversation as a stream of events rather than
 a snapshot. Events are emitted through the `$progress` callback that
 `ChatStreamController::streamMessageAction` passes to `AgentService::run()`.
 `SseStream` writes each event as `event: <name>` / `data: <json>`.
-Payload attachments are always client-hydrated objects, not bare UIDs.
+Payload attachments are always client-hydrated objects, not bare UIDs:
+`{uid, identifier, name, mime_type, size}`. A file that can no longer be
+resolved comes as `{uid, name: 'sys_file:<uid>', unresolvable: true}`
+without the other fields, so clients must not assume they are present.
 
 | Event               | Emitted by / when                                                                 | Payload |
 |---------------------|-----------------------------------------------------------------------------------|---------|
@@ -215,8 +218,11 @@ The client builds its own local message list from these events. For a
 follow-up, the user bubble is added optimistically before the request.
 On `done`, the local list is **replaced** by the authoritative `messages`
 payload (after `mergeToolResults()` folds tool messages into their
-assistant's `tool_calls`). After the stream ends, the browser view
-matches the DB view exactly.
+assistant's `tool_calls`), so after a `done` event the browser view
+matches the DB view exactly. A stream that ends without `done` (Stop
+button, `error`, lost connection) leaves the local list as it was: it may
+hold a partial assistant message while the server keeps persisting. The
+DB view is restored the next time the chat is loaded.
 
 ---
 
@@ -316,8 +322,10 @@ USER (browser)             HTTP / SSE                 SERVER                    
 - **Stop button**: the client POSTs to `…cancelMessage` (`keepalive`) and
   aborts its fetch. `ChatStreamController::cancelMessageAction` fires
   `TaskEvent::Cancel` (InProgress → Cancelled). `runLoop()` checks the
-  status at the start of each iteration and returns, so a running LLM
-  call or tool call is finished first. Messages persisted so far are
+  status only at the start of each iteration. A running LLM call is
+  finished first, and **every tool call of that LLM response still runs**,
+  not only the one that was running when Stop arrived. Those later tools
+  can still change workspace records. Messages persisted so far are
   kept.
 - **Closing the tab is not a cancel.** `SseStream` sets
   `ignore_user_abort(true)` and stops writing once the connection is
@@ -371,7 +379,9 @@ it into `tx_agent_message` rows. It reads the column under its original
 name or as `zzz_deleted_messages`, turns attachment refs into
 `sys_file_reference` rows, flattens multimodal tool content to text,
 derives `tool_name` from the preceding `tool_calls`, fills the
-`chat_messages` counter, and NULLs the legacy value. Each task is migrated
+`chat_messages` counter, and NULLs the legacy value. A task whose legacy
+value is not a JSON list of messages is skipped and keeps that value; the
+wizard reports it and still finishes successfully. Each task is migrated
 in one transaction, so the three tables must use the same database
 connection; the wizard refuses to run otherwise. The order of the upgrade
 steps is described in the 0.2.0 section of [CHANGELOG.md](../../CHANGELOG.md).
