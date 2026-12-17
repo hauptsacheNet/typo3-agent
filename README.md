@@ -515,7 +515,7 @@ Chats started in the backend run right away, without the scheduler. Set up the f
 
 | Command | Suggested interval | Why |
 |---------|--------------------|-----|
-| `agent:run` | every 5 minutes | Runs all pending tasks, e.g. those created in the List module or by an import. Before that it resets tasks that are stuck in *In Progress* because the PHP process died (for example by a timeout) to *Pending*, so they are resumed. A task counts as stuck after `--timeout-seconds` (default 300), measured from its start, not its last activity. Set it well above your longest agent run, e.g. `--timeout-seconds=1800`: a run that is still going after the timeout is started a second time. |
+| `agent:run` | every 5 minutes | Runs all pending tasks, e.g. those created in the List module or by an import. Before that it resets tasks that are stuck in *In Progress* because the PHP process died (for example by a timeout) to *Pending*, so they are resumed. A task counts as stuck when it has shown no activity for `--timeout-seconds` (default 300). A running task reports activity after every step and while the AI response streams, so long runs are not affected. Only a single tool call that takes longer than the timeout can still lead to the task being started a second time. |
 | `cleanup:versions` (from EXT:workspaces) | daily | Cleans up workspace versions that no longer belong to an existing workspace, e.g. after a workspace was deleted. Such orphaned versions can break the workspace overview, and with it the list of changes that **AI Agent › Tasks** shows for a task. |
 
 Run `bin/typo3 cleanup:versions --dry-run -v` once by hand before scheduling it, to see what it would change. Check `bin/typo3 help cleanup:versions` for the `--action` option that matches your setup; `--action=invalid_workspace` moves versions of deleted workspaces back to the Live workspace.
@@ -544,7 +544,7 @@ The regular steps are:
 | Provider error mentioning the model or tool use | The model ID is misspelled or the model does not support tool calling. Check the ID on [openrouter.ai/models](https://openrouter.ai/models). |
 | Attachments cannot be uploaded | The editor's group lacks access to the File list / Media module, or `typo3/cms-filelist` is not installed. The upload endpoints take their permissions from that module. |
 | A task fails with `has no valid owner` or `would run in the Live workspace` | The task has no existing backend user as `cruser_id`, or that user has no workspace. See [Creating tasks directly](#creating-tasks-directly-list-module--cli). |
-| A task stays "In Progress" forever | The PHP process was killed (e.g. by a timeout). `bin/typo3 agent:run` resets tasks that have been in progress for longer than `--timeout-seconds` (default 300) and resumes them. |
+| A task stays "In Progress" forever | The PHP process was killed (e.g. by a timeout). `bin/typo3 agent:run` resets tasks that have shown no activity for `--timeout-seconds` (default 300) and resumes them. |
 | The chat ends with `[Agent stopped: reached maximum of N iterations]` | The task needed more tool calls than `maxIterations` allows. Raise the limit or split the task. |
 
 ## Architecture

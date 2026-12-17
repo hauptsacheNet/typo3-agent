@@ -150,16 +150,22 @@ class AgentServiceTest extends FunctionalTestCase
         return new ToolConverterService($scratchStorage);
     }
 
+    /**
+     * @param list<array<string, mixed>|\Closure(?callable): array<string, mixed>> $responses
+     *        A closure stands in for an LLM call that does something while it
+     *        runs; it receives the delta callback the agent passed in.
+     */
     private function buildAgentServiceWithMock(array $responses, ?ResourceFactory $resourceFactory = null): AgentService
     {
         $callIndex = 0;
         $llmStub = $this->createStub(LlmService::class);
         $llmStub->method('chatCompletionStream')->willReturnCallback(
-            function () use (&$callIndex, $responses) {
+            function (array $messages, array $tools = [], ?callable $onDelta = null) use (&$callIndex, $responses) {
                 if ($callIndex >= count($responses)) {
                     throw new \RuntimeException('LlmService mock exhausted: no more responses');
                 }
-                return $responses[$callIndex++];
+                $response = $responses[$callIndex++];
+                return $response instanceof \Closure ? $response($onDelta) : $response;
             }
         );
 
@@ -737,5 +743,118 @@ class AgentServiceTest extends FunctionalTestCase
 
         self::assertSame('assistant_message', $calls[2][0]);
         self::assertSame('Done.', $calls[2][1]['message']['content']);
+    }
+
+    /**
+     * Simulates the time that passes while a task runs: moves the task's
+     * lease (tstamp) far into the past, as if the last heartbeat had been
+     * written ten minutes ago.
+     */
+    private function ageLease(int $taskUid): void
+    {
+        $this->connectionPool->getConnectionForTable('tx_agent_task')
+            ->update('tx_agent_task', ['tstamp' => time() - 600], ['uid' => $taskUid]);
+    }
+
+    public function testToolCallRenewsLeaseSoAgentRunDoesNotReclaimRunningTask(): void
+    {
+        $taskUid = $this->createTask('Lease test', 'Show the page tree');
+        $repository = new AgentTaskRepository($this->connectionPool);
+        $reclaimedDuringRun = null;
+        $statusDuringRun = null;
+
+        $agentService = $this->buildAgentServiceWithMock([
+            function () use ($taskUid): array {
+                // The first LLM call takes longer than agent:run's timeout.
+                $this->ageLease($taskUid);
+                return [
+                    'role' => 'assistant',
+                    'content' => null,
+                    'tool_calls' => [
+                        ['id' => 'call_001', 'type' => 'function', 'function' => ['name' => 'GetPageTree', 'arguments' => '{"depth": 1}']],
+                    ],
+                ];
+            },
+            function () use ($taskUid, $repository, &$reclaimedDuringRun, &$statusDuringRun): array {
+                // agent:run fires while the second LLM call is in flight.
+                $reclaimedDuringRun = $repository->reclaimStaleInProgressTasks(300);
+                $statusDuringRun = (int)$this->getTask($taskUid)['status'];
+                return ['role' => 'assistant', 'content' => 'Done.'];
+            },
+        ]);
+        $agentService->run($taskUid);
+
+        self::assertSame(0, $reclaimedDuringRun, 'agent:run must not reclaim a task whose loop is still running');
+        self::assertSame(1, $statusDuringRun);
+        self::assertSame(2, (int)$this->getTask($taskUid)['status']);
+    }
+
+    public function testStreamedDeltasRenewLeaseDuringLongLlmCall(): void
+    {
+        $taskUid = $this->createTask('Stream lease test', 'Write a long text');
+        $repository = new AgentTaskRepository($this->connectionPool);
+        $reclaimedDuringRun = null;
+
+        $agentService = $this->buildAgentServiceWithMock([
+            function (?callable $onDelta) use ($taskUid, $repository, &$reclaimedDuringRun): array {
+                // One LLM response that streams for longer than the timeout:
+                // the lease ages, then the next chunk arrives.
+                $this->ageLease($taskUid);
+                self::assertNotNull($onDelta, 'The agent must pass a delta callback even without a progress listener');
+                $onDelta('content', ['text' => 'Still writing']);
+                $reclaimedDuringRun = $repository->reclaimStaleInProgressTasks(300);
+                return ['role' => 'assistant', 'content' => 'Still writing.'];
+            },
+        ]);
+        // No throttling, so the single delta of this test triggers a heartbeat.
+        (new \ReflectionProperty(AgentService::class, 'streamHeartbeatIntervalSeconds'))->setValue($agentService, 0);
+
+        // No progress callback: the CLI path, where the stream used to run
+        // without any delta callback at all.
+        $agentService->run($taskUid);
+
+        self::assertSame(0, $reclaimedDuringRun);
+        self::assertSame(2, (int)$this->getTask($taskUid)['status']);
+    }
+
+    public function testStreamHeartbeatIsThrottled(): void
+    {
+        $taskUid = $this->createTask('Throttle test', 'Write a long text');
+        $tstampAfterDelta = null;
+
+        $agentService = $this->buildAgentServiceWithMock([
+            function (?callable $onDelta) use ($taskUid, &$tstampAfterDelta): array {
+                // The iteration-start heartbeat was just written; a delta
+                // right after it must not cost another UPDATE.
+                $this->ageLease($taskUid);
+                $onDelta('content', ['text' => 'chunk']);
+                $tstampAfterDelta = (int)$this->getTask($taskUid)['tstamp'];
+                return ['role' => 'assistant', 'content' => 'chunk'];
+            },
+        ]);
+        $agentService->run($taskUid);
+
+        self::assertLessThanOrEqual(time() - 600, $tstampAfterDelta);
+    }
+
+    public function testLeaseRefreshDoesNotReviveFinishedTask(): void
+    {
+        $repository = new AgentTaskRepository($this->connectionPool);
+        $staleTstamp = time() - 600;
+        $connection = $this->connectionPool->getConnectionForTable('tx_agent_task');
+
+        foreach ([0, 2, 3, 4] as $status) {
+            $connection->insert('tx_agent_task', [
+                'pid' => 0, 'title' => 'Inactive ' . $status, 'prompt' => '', 'status' => $status, 'result' => '',
+                'cruser_id' => 1, 'crdate' => $staleTstamp, 'tstamp' => $staleTstamp, 'deleted' => 0, 'hidden' => 0,
+            ]);
+            $taskUid = (int)$connection->lastInsertId();
+
+            $repository->refreshLease($taskUid);
+
+            $task = $this->getTask($taskUid);
+            self::assertSame($status, (int)$task['status'], 'Status ' . $status . ' must not change');
+            self::assertSame($staleTstamp, (int)$task['tstamp'], 'Status ' . $status . ' must keep its tstamp');
+        }
     }
 }

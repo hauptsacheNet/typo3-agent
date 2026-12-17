@@ -28,6 +28,16 @@ class AgentService implements LoggerAwareInterface
 {
     use LoggerAwareTrait;
 
+    /**
+     * Minimum gap between two lease heartbeats sent while an LLM response is
+     * streaming (see heartbeat()). Well below the 300 s default of
+     * `agent:run --timeout-seconds`, and coarse enough that a response with
+     * hundreds of deltas costs only a handful of UPDATEs.
+     */
+    protected int $streamHeartbeatIntervalSeconds = 30;
+
+    private int $lastHeartbeatAt = 0;
+
     public function __construct(
         private readonly LlmService $llmService,
         private readonly ToolConverterService $toolConverterService,
@@ -153,6 +163,8 @@ class AgentService implements LoggerAwareInterface
             $reachedLimit = false;
 
             for ($iteration = 0; $iteration < $maxIterations; $iteration++) {
+                $this->heartbeat($taskUid);
+
                 // Cooperative cancellation point. The cancel endpoint flips
                 // status from InProgress to Cancelled via TaskStateMachine;
                 // we see that on the next iteration and bail.
@@ -165,21 +177,27 @@ class AgentService implements LoggerAwareInterface
                     $progress('llm_start', []);
                 }
 
-                $onDelta = $progress === null
-                    ? null
-                    : static function (string $deltaType, array $payload) use ($progress): void {
-                        if ($deltaType === 'content') {
-                            $progress('content_delta', ['text' => $payload['text'] ?? '']);
-                            return;
-                        }
-                        if ($deltaType === 'reasoning') {
-                            $progress('reasoning_delta', ['text' => $payload['text'] ?? '']);
-                            return;
-                        }
-                        if ($deltaType === 'tool_call') {
-                            $progress('tool_call_delta', $payload);
-                        }
-                    };
+                // Always pass a delta callback, even without a progress
+                // listener (CLI): every streamed chunk is a chance to renew
+                // the lease, so a long LLM response is not mistaken for a
+                // dead run (see heartbeat()).
+                $onDelta = function (string $deltaType, array $payload) use ($progress, $taskUid): void {
+                    $this->heartbeat($taskUid, throttled: true);
+                    if ($progress === null) {
+                        return;
+                    }
+                    if ($deltaType === 'content') {
+                        $progress('content_delta', ['text' => $payload['text'] ?? '']);
+                        return;
+                    }
+                    if ($deltaType === 'reasoning') {
+                        $progress('reasoning_delta', ['text' => $payload['text'] ?? '']);
+                        return;
+                    }
+                    if ($deltaType === 'tool_call') {
+                        $progress('tool_call_delta', $payload);
+                    }
+                };
 
                 $messages = $this->messageRepository->findByTask($taskUid);
                 $llmPayload = $this->llmSerializer->serialize($messages);
@@ -222,6 +240,8 @@ class AgentService implements LoggerAwareInterface
                         $toolArguments,
                         $taskUid,
                     );
+
+                    $this->heartbeat($taskUid);
 
                     $change = $this->changeTracker->track($taskUid, $toolResult['text']);
                     if ($change !== null && $progress !== null) {
@@ -273,6 +293,36 @@ class AgentService implements LoggerAwareInterface
             $this->stateMachine->trigger($taskUid, TaskEvent::Fail);
             throw $e;
         }
+    }
+
+    /**
+     * Renew the task's lease so that `agent:run` (reclaimStaleInProgressTasks)
+     * does not reset a run that is still alive to Pending and start a second,
+     * concurrent run of the same task.
+     *
+     * Called at the start of every loop iteration, after every tool call and,
+     * throttled to $streamHeartbeatIntervalSeconds, for every streamed LLM
+     * delta. The UPDATE is a CAS on `status = InProgress`, so a heartbeat
+     * never revives a task that was cancelled or finished meanwhile.
+     *
+     * What still lets the lease expire (the stale timeout must stay above):
+     *   - a single tool call that runs longer than the timeout, because
+     *     tools execute synchronously without a heartbeat in between;
+     *   - an LLM stream that delivers no chunk for that long; the stream
+     *     read timeout (60 s, LlmService::executeRequest) normally aborts
+     *     such a call first.
+     * If the lease does expire and another process claims the task, this
+     * run cannot tell: the status is InProgress either way. A per-run lease
+     * token would be needed to detect that.
+     */
+    private function heartbeat(int $taskUid, bool $throttled = false): void
+    {
+        $now = time();
+        if ($throttled && $now - $this->lastHeartbeatAt < $this->streamHeartbeatIntervalSeconds) {
+            return;
+        }
+        $this->repository->refreshLease($taskUid);
+        $this->lastHeartbeatAt = $now;
     }
 
     /**

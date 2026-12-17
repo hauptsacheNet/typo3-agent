@@ -78,13 +78,20 @@ Ended / Failed / Cancelled ──────────────►     │
   (`AgentTaskRepository::casFromInProgress()`), so a Cancel that arrives
   first is never overwritten by a later End/Fail.
 - `AgentTaskRepository::reclaimStaleInProgressTasks()` (used by the
-  `agent:run` CLI command) resets InProgress tasks older than a timeout
-  (`--timeout-seconds`, default 300) back to Pending. The age is measured
-  from the task's `tstamp`, which is set by `claim()` and status changes but
-  not refreshed while the loop runs. **Known limitation:** a run that takes
-  longer than the timeout, browser stream or CLI, can be reclaimed and
-  claimed again while it is still running; both runs then execute tools.
-  Keep the timeout well above the longest expected run.
+  `agent:run` CLI command) resets InProgress tasks whose `tstamp` is older
+  than a timeout (`--timeout-seconds`, default 300) back to Pending.
+  `claim()` and status changes set `tstamp`, and the running loop renews it
+  as a heartbeat (`AgentService::heartbeat()` →
+  `AgentTaskRepository::refreshLease()`): at the start of every iteration,
+  after every tool call, and at most every 30 seconds while an LLM response
+  streams. The heartbeat is a CAS on `status = InProgress`, so it never
+  revives a cancelled or finished task. A live run is therefore only
+  reclaimed when a single step goes longer than the timeout without a
+  heartbeat: a tool call that runs that long, or a stream that stalls (the
+  60-second stream read timeout normally aborts that first). **Remaining
+  limitation:** if that happens and another process claims the task, the
+  first run does not notice, because the status is InProgress for both; both
+  runs then execute tools. Detecting it would need a per-run lease token.
 
 ---
 
@@ -430,7 +437,8 @@ steps is described in the 0.2.0 section of [CHANGELOG.md](../../CHANGELOG.md).
   must be promoted to a public storage (`PromoteScratchFile`, or
   automatically when written as a `sys_file_reference`) before a regular
   record can use it.
-- **Lease**: the InProgress status set by `claim()`. Only the lease
-  holder runs the loop, unless the lease outlives the reclaim timeout of
-  `agent:run` (see section 1); terminal transitions go through
+- **Lease**: the InProgress status set by `claim()`, kept alive by the
+  loop's heartbeat on `tstamp`. Only the lease holder runs the loop, unless
+  one step runs longer than the reclaim timeout of `agent:run` without a
+  heartbeat (see section 1); terminal transitions go through
   `TaskStateMachine`.
