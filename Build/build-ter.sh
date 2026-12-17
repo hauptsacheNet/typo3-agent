@@ -68,6 +68,42 @@ composer dump-autoload --optimize --classmap-authoritative --no-interaction
 
 cd "$EXTENSION_DIR"
 
+# TYPO3 v14 classic mode reads the extension metadata from composer.json and
+# no longer from ext_emconf.php once version and providesPackages are set.
+# Without providesPackages the v14 Extension Manager fills it in itself on
+# upload and lists every non-core requirement there, hn/typo3-mcp-server
+# included, which silently drops the dependency on EXT:mcp_server.
+# The vendor path makes TYPO3 v14 include the bundled autoloader early;
+# TYPO3 v13 ignores it and relies on the fallback in ext_localconf.php.
+echo "Declaring version and bundled packages in composer.json..."
+php -r '
+    [, $file, $bundleFile, $version] = $argv;
+    $json = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
+    $bundle = json_decode(file_get_contents($bundleFile), true, 512, JSON_THROW_ON_ERROR);
+    $provides = [];
+    foreach (array_keys($bundle["require"]) as $package) {
+        if (str_contains($package, "/")) {
+            $provides[$package] = "Resources/Private/PHP/vendor";
+        }
+    }
+    $json["extra"]["typo3/cms"]["version"] = $version;
+    $json["extra"]["typo3/cms"]["Package"]["providesPackages"] = $provides;
+    $encoded = json_encode($json, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+    if (file_put_contents($file, $encoded) !== strlen($encoded)) {
+        fwrite(STDERR, "Error: could not write $file\n");
+        exit(1);
+    }
+    // A failed write only raises a warning, so read the manifest back before it is zipped.
+    $written = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
+    if (($written["extra"]["typo3/cms"]["version"] ?? null) !== $version
+        || ($written["extra"]["typo3/cms"]["Package"]["providesPackages"] ?? null) !== $provides
+        || $provides === []
+    ) {
+        fwrite(STDERR, "Error: $file lacks the version or providesPackages\n");
+        exit(1);
+    }
+' "$EXTENSION_DIR/composer.json" "$EXTENSION_DIR/Resources/Private/PHP/composer.json" "$VERSION"
+
 ZIP_FILE="$DIST_DIR/${EXTENSION_KEY}_${VERSION}.zip"
 rm -f "$ZIP_FILE"
 echo "Creating zip file: $ZIP_FILE"
