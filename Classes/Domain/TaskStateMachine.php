@@ -28,10 +28,20 @@ final class TaskStateMachine
         private readonly AgentTaskRepository $repository,
     ) {}
 
-    public function trigger(int $taskUid, TaskEvent $event): bool
+    /**
+     * @param string|null $leaseToken When the run that holds the lease ends
+     *        its own task: the transition then only applies while that claim
+     *        still holds it, so a run that was reclaimed cannot end or fail
+     *        the run that claimed the task after it.
+     */
+    public function trigger(int $taskUid, TaskEvent $event, ?string $leaseToken = null): bool
     {
         $to = self::TRANSITIONS[$event->value];
-        return $this->repository->casFromInProgress($taskUid, $to, $this->extraCriteria($event));
+        $criteria = $this->extraCriteria($event);
+        if ($leaseToken !== null) {
+            $criteria['lease_token'] = $leaseToken;
+        }
+        return $this->repository->casFromInProgress($taskUid, $to, $criteria);
     }
 
     /**

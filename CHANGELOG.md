@@ -33,7 +33,13 @@ and permissions survive the update if you follow these steps in this order.
    rejected after the update say so in their result ("would run in the Live
    workspace"); nothing is changed in Live.
 
-2. **Update the extension.**
+2. **Stop the agent before you update.** Disable the `agent:run` scheduler
+   task and wait until no task is *In Progress*, and keep it disabled until
+   step 5 is done. A run of the old version and one of the new version must
+   not work on the same task: the old version does not maintain the new
+   lease token.
+
+3. **Update the extension.**
    - Composer: raise the version constraint, a plain `composer update` keeps a
      constraint like `^0.0.3` on 0.0.x. The parser libraries are no longer
      installed automatically (see "Reading PDF and Office files" below), so
@@ -56,17 +62,17 @@ and permissions survive the update if you follow these steps in this order.
    - Classic installation: update the extension in the Extension Manager. The
      TER package bundles all parser libraries.
 
-3. **Update the database schema, but do not remove anything yet.** Run
+4. **Update the database schema, but do not remove anything yet.** Run
    `vendor/bin/typo3 extension:setup`, or use *Maintenance › Analyze Database
    Structure* and apply only the "Add" and "Change" steps.
 
-   > **Warning:** do not run "Remove" or "Drop" steps before step 4. The chat
+   > **Warning:** do not run "Remove" or "Drop" steps before step 5. The chat
    > histories are still stored in the old `tx_agent_task.messages` column. If
    > your deployment runs a full schema update including drops (for example
    > `database:updateschema "*"` of typo3_console), restrict it to safe changes for this update,
    > or the chat histories are lost.
 
-4. **Run the upgrade wizards** right after the schema update, before editors
+5. **Run the upgrade wizards** right after the schema update, before editors
    continue their chats. Back up the `tx_agent_task.messages` column first:
    the wizard migrates every entry of the value that decodes to an array,
    even one that is not a valid message, and drops all other entries
@@ -77,6 +83,7 @@ and permissions survive the update if you follow these steps in this order.
    ```bash
    vendor/bin/typo3 upgrade:run agent_migrateTaskMessages
    vendor/bin/typo3 upgrade:run agent_grantInstructionsModule
+   vendor/bin/typo3 upgrade:run agent_protectScratchStorage
    ```
 
    - `agent_migrateTaskMessages` moves every chat history into the new
@@ -85,8 +92,11 @@ and permissions survive the update if you follow these steps in this order.
    - `agent_grantInstructionsModule` grants the new *AI Agent › Instructions*
      module to every backend group and user that may use the task module.
      Revoke it afterwards from groups that should not see the instructions.
+   - `agent_protectScratchStorage` writes a `.htaccess` that denies web
+     access into `var/agent-scratch/`, where chat uploads are stored. In
+     classic installations this folder lies inside the web root.
 
-5. **Clean up.** Once the wizards ran, the emptied `messages` column can be
+6. **Clean up.** Once the wizards ran, the emptied `messages` column can be
    removed with the "Remove" steps of *Analyze Database Structure*. First check
    the output of `agent_migrateTaskMessages`: it ends with "Migrated N task(s),
    skipped M." and names each skipped task. A task is skipped when its legacy
@@ -162,7 +172,9 @@ instructions.
 - **Reasoning effort** is sent in the format of the configured provider:
   `reasoning: {effort}` for OpenRouter, a top-level `reasoning_effort` for
   OpenAI, Mistral, Cortecs and unknown hosts. If your provider rejects
-  `reasoning_effort`, set the option to `off`.
+  `reasoning_effort`, set the option to `off`. The new value `none` sends
+  `none` and disables reasoning; OpenAI requires it for tool calls through
+  Chat Completions from GPT-5.4 on.
 - **Web fetch** is only sent to providers that offer it (currently
   openrouter.ai, not its regional endpoints). Other providers ignore the setting
   instead of failing the request.
@@ -196,16 +208,22 @@ instructions.
   so `--timeout-seconds` counts from the last activity instead of the start
   of the run. Keep it well above the longest single tool call plus 90
   seconds: if a tool call or a gap in the AI response lasts longer, a second
-  run can still start while the first one keeps working. The renewal is
-  bound to the run that claimed the task (new column
-  `tx_agent_task.lease_token`, added by the schema update).
+  run can still start while the first one keeps working. The same happens
+  when the renewal itself fails for that long, e.g. during a database
+  outage; a failed renewal is only logged. The renewal, the result and the
+  final status are bound to the run that claimed the task (new column
+  `tx_agent_task.lease_token`, added by the schema update), so a run that
+  was reclaimed can no longer end or fail the run that took over.
 - A single AI response is aborted after 10 minutes, and the task fails. Before,
   a response that a provider or proxy kept open without sending content could
   keep a task *In Progress* indefinitely.
 - The agent scratch storage (`var/agent-scratch/`, chat uploads and tool
-  output) now contains a `.htaccess` that denies web access. In classic
-  installations this folder lies inside the web root; on web servers other
-  than Apache, deny access to it in the server configuration (see README).
+  output) now contains a `.htaccess` that denies web access; the upgrade
+  wizard `agent_protectScratchStorage` writes it right at the update. In
+  classic installations this folder lies inside the web root. Deny access to
+  it in the server configuration wherever the `.htaccess` has no effect: on
+  Apache with `AllowOverride None` and on web servers other than Apache (see
+  README).
 - The new-task prompt is hidden for users without any workspace instead of
   asking them to switch to a workspace they cannot select.
 - The workspace overview in the chat no longer fails when a changed record sits

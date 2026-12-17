@@ -279,9 +279,38 @@ XML;
             GeneralUtility::mkdir_deep($absolute);
         }
         // Checked on every use, so installations whose folder predates the
-        // file get it as well.
-        if (!is_file($absolute . '.htaccess')) {
-            GeneralUtility::writeFile($absolute . '.htaccess', self::DENY_ALL_HTACCESS);
+        // file get it as well (the upgrade wizard agent_protectScratchStorage
+        // writes it right at the update).
+        $this->ensureWebAccessDenied();
+    }
+
+    /**
+     * Whether the base folder holds the deny file with the expected content.
+     */
+    public function isWebAccessDenied(): bool
+    {
+        $file = $this->getAbsoluteBasePath() . '.htaccess';
+        return is_file($file) && file_get_contents($file) === self::DENY_ALL_HTACCESS;
+    }
+
+    /**
+     * Write the deny file into the base folder (created if missing), and
+     * rewrite it when its content differs, e.g. after a partial write.
+     *
+     * @throws \RuntimeException when the file cannot be written; the storage
+     *         must not be used without it
+     */
+    public function ensureWebAccessDenied(): void
+    {
+        if ($this->isWebAccessDenied()) {
+            return;
+        }
+        $absolute = $this->getAbsoluteBasePath();
+        if (!is_dir($absolute)) {
+            GeneralUtility::mkdir_deep($absolute);
+        }
+        if (!GeneralUtility::writeFile($absolute . '.htaccess', self::DENY_ALL_HTACCESS) || !$this->isWebAccessDenied()) {
+            throw new \RuntimeException('Could not write the deny rule to ' . $absolute . '.htaccess.');
         }
     }
 

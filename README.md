@@ -134,7 +134,7 @@ All settings live in **Settings → Extension Configuration → agent**.
 | `model` | `anthropic/claude-haiku-5.5` | Model ID as expected by the provider (free text). Empty falls back to the default |
 | `systemPrompt` | *(built-in)* | System prompt for the agent. Prefer [agent instructions](#agent-instructions) for project-specific rules |
 | `maxIterations` | `20` | Safety limit for tool calls per agent run |
-| `reasoningEffort` | `medium` | Extended-reasoning strength (`off`, `low`, `medium`, `high`), sent in the provider's format |
+| `reasoningEffort` | `medium` | Extended-reasoning strength (`off`, `none`, `low`, `medium`, `high`), sent in the provider's format. `off` sends no parameter, `none` explicitly disables reasoning |
 | `webFetch` | `1` | Enable the provider's server-side `web_fetch` tool so the agent can retrieve and read URLs. Only used where the provider offers it (see [Providers and models](#providers-and-models)) |
 | `pdfimagesPath` | *(empty)* | Absolute path to poppler-utils `pdfimages`. Enables extracting embedded images from PDFs; leave empty to disable |
 
@@ -169,7 +169,7 @@ The extension recognizes these providers by the host in `apiUrl` and sends each 
 | Cortecs | `https://api.cortecs.ai/v1/` | — | `reasoning_effort` |
 | Anything else (mittwald, LM Studio, Ollama, …) | your endpoint | — | `reasoning_effort` |
 
-`webFetch` is ignored where the provider does not offer the tool. With `reasoningEffort = off` no reasoning parameter is sent at all, so the provider's default applies. The provider profiles live in `Classes/Service/ProviderProfile.php`.
+`webFetch` is ignored where the provider does not offer the tool. With `reasoningEffort = off` no reasoning parameter is sent at all, so the provider's default applies; `none` sends the value `none`, which turns reasoning off on providers that support it. The provider profiles live in `Classes/Service/ProviderProfile.php`.
 
 ### Configuration examples
 
@@ -220,18 +220,18 @@ $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent'] = array_merge(
         'apiUrl' => 'https://api.openai.com/v1/',
         'apiKey' => getenv('OPENAI_API_KEY'),
         'model' => 'gpt-5.6-terra',
-        'reasoningEffort' => 'low',
+        'reasoningEffort' => 'none',
         'webFetch' => '0',
     ],
 );
 ```
 
 - **Expected to work, not regularly tested by us.**
-- This extension calls tools through the Chat Completions API (`/chat/completions`). OpenAI's newer models only call tools through its Responses API, so they cannot be used here directly: GPT-6 Astra, GPT-6.1 Sol and GPT-6.2 Sol/Astra (OpenAI changelog, 2026-11-17). `gpt-6-luna` calls tools in Chat Completions only with `reasoning_effort: none`, a value this extension cannot send yet.
-- `gpt-5.6-terra` lists Chat Completions and function calling on its model page, without restricting the reasoning effort. Its default effort is `medium`; `low` keeps answers faster and cheaper. OpenAI's function-calling guide uses it with reasoning disabled (`none`), which this extension cannot send yet. With `reasoningEffort = off` no parameter is sent and the model runs at its default. Other models may work as well; try them on a test page first.
+- This extension calls tools through the Chat Completions API (`/chat/completions`). OpenAI's newer models only call tools through its Responses API, so they cannot be used here directly: GPT-6 Astra, GPT-6.1 Sol and GPT-6.2 Sol/Astra (OpenAI changelog, 2026-11-17).
+- From GPT-5.4 on, Chat Completions supports tool calls only with `reasoning_effort: none` (OpenAI migration guide). Keep `reasoningEffort = 'none'` for `gpt-5.6-terra` and `gpt-6-luna`: the agent then works without extended reasoning. `low`, `medium` or `high` can make the first tool call fail. `off` is no substitute either: it sends no parameter, so the model runs at its default effort (`medium` for `gpt-5.6-terra`). Other models may work as well; try them on a test page first.
 - To use the newer OpenAI models, route them through OpenRouter instead.
 
-Sources: [OpenAI changelog](https://developers.openai.com/api/docs/changelog), [function calling guide](https://developers.openai.com/api/docs/guides/function-calling), [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning).
+Sources: [OpenAI changelog](https://developers.openai.com/api/docs/changelog), [migration guide](https://developers.openai.com/api/docs/guides/migrate-to-responses), [function calling guide](https://developers.openai.com/api/docs/guides/function-calling), [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning).
 
 #### mittwald AI Hosting
 
@@ -360,7 +360,7 @@ Files take two steps before they appear on the website:
 
 1. **Chat uploads go into the agent's own storage.** Files you attach in the chat, and images the agent extracts from documents, are stored in a separate, non-public file storage called **Agent Scratch** in `var/agent-scratch/`: your uploads in `user_{backend user uid}/`, files created during a task in `task_{task uid}/`. The extension creates the storage on first use; you do not need to set anything up.
 
-   In Composer installations this folder is outside the web root, so nothing in it can be reached from the website. In classic installations (TER package) it lies inside the web root. The extension writes a `.htaccess` into `var/agent-scratch/` that denies all access, which covers Apache with `AllowOverride` enabled. On nginx or other web servers, deny access to `/var/agent-scratch/` in the server configuration, e.g. `location ^~ /var/agent-scratch/ { deny all; }` for nginx.
+   In Composer installations this folder is outside the web root, so nothing in it can be reached from the website. In classic installations (TER package) it lies inside the web root. The extension writes a `.htaccess` into `var/agent-scratch/` that denies all access, which covers Apache when `AllowOverride` allows it. Wherever that file has no effect, deny access to `/var/agent-scratch/` in the server configuration: on Apache with `AllowOverride None` (e.g. `<Directory "/path/to/site/var/agent-scratch"> Require all denied </Directory>`), on nginx (e.g. `location ^~ /var/agent-scratch/ { deny all; }`) and on other web servers.
 2. **Files used in content are copied into the regular file storage.** As soon as the agent references such a file in a record, for example as the image of a content element, the file is copied into a public folder. Without further instructions this is the backend user's **default upload folder** (usually `fileadmin/user_upload/`, configurable with the user TSconfig option `options.defaultUploadFolder`). You can also name a folder in the prompt, e.g. *"put the images into fileadmin/news/2026/"*; missing folders are created.
 
 Files in the public folder are not workspace-versioned (TYPO3 does not version files), but the record that references them is. Until you publish the workspace, the file is in `fileadmin/` but not shown on any page.

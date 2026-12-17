@@ -88,7 +88,9 @@ Ended / Failed / Cancelled ──────────────►     │
   (`LlmService` reports it via the `$onActivity` callback). The heartbeat is
   a CAS on `status = InProgress` and on the `lease_token` that `claim()`
   wrote for this run, so it never revives a cancelled or finished task, and
-  a run that was reclaimed cannot keep the lease of the next claim alive. A
+  a run that was reclaimed cannot keep the lease of the next claim alive.
+  The run's final `saveResult()` and End/Fail transition carry the same
+  token, so a reclaimed run cannot end or fail the run that took over. A
   failed heartbeat is only logged and does not abort the run. Because
   keepalives count, a stalled response could hold the lease forever;
   `LlmService` therefore aborts any single streamed response after
@@ -97,11 +99,14 @@ Ended / Failed / Cancelled ──────────────►     │
   pass while streaming (the 60-second stream read timeout bounds the gap),
   plus the duration of the first tool call after the stream. The timeout of
   `agent:run` must therefore stay well above the longest single tool call
-  plus 90 seconds. **Remaining limitation:** if a run still misses its
-  deadline and another process claims the task, the first run does not
-  stop, because the status is InProgress for both; both runs then execute
-  tools. Only its heartbeats stop counting, because its token no longer
-  matches.
+  plus 90 seconds. This assumes the heartbeat writes succeed: a failed
+  write does not renew the lease, so a database outage longer than the
+  timeout can also let the task be reclaimed. **Remaining limitation:** if
+  a run misses its deadline (long tool call, long stream gap, failing
+  heartbeat writes) and another process claims the task, the first run does
+  not stop, because the status is InProgress for both; both runs then
+  execute tools. Only its heartbeats, result and final status stop counting,
+  because its token no longer matches.
 
 ---
 
@@ -445,8 +450,9 @@ steps is described in the 0.2.0 section of [CHANGELOG.md](../../CHANGELOG.md).
 - **Scratch storage**: non-public FAL storage (`AgentScratchStorage`,
   `var/agent-scratch/`) for chat uploads and binary tool output. A file
   must be promoted to a public storage (`PromoteScratchFile`, or
-  automatically when written as a `sys_file_reference`) before a regular
-  record can use it.
+  automatically when `WriteTable` writes it as a `sys_file_reference`,
+  via `BeforeRecordWriteEvent`) before a regular record can use it. Other
+  write paths (DataHandler, direct SQL) do not promote it.
 - **Lease**: the InProgress status and the `lease_token` set by `claim()`,
   kept alive by the loop's heartbeat on `tstamp`. Only the lease holder runs
   the loop, unless

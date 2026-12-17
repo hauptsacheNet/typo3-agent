@@ -197,4 +197,17 @@ class LlmServiceRequestBodyTest extends FunctionalTestCase
         self::assertArrayNotHasKey('reasoning', $body);
         self::assertArrayNotHasKey('reasoning_effort', $body);
     }
+
+    public function testReasoningNoneIsSentAsValue(): void
+    {
+        // OpenAI requires reasoning_effort "none" for tool calls through Chat
+        // Completions (GPT-5.4 and later); "off" would leave it out instead.
+        $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent']['apiKey'] = 'test-key';
+        $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent']['apiUrl'] = 'https://api.openai.com/v1/';
+        $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent']['reasoningEffort'] = 'none';
+
+        $body = $this->buildService()->build([['role' => 'user', 'content' => 'Hi']], [], false);
+
+        self::assertSame('none', $body['reasoning_effort'] ?? null);
+    }
 }

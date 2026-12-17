@@ -7,6 +7,7 @@ namespace Hn\Agent\Tests\Functional\Service;
 use Hn\Agent\Domain\AgentInstructionRepository;
 use Hn\Agent\Domain\AgentMessageRepository;
 use Hn\Agent\Domain\AgentTaskRepository;
+use Hn\Agent\Domain\TaskEvent;
 use Hn\Agent\Domain\TaskStateMachine;
 use Hn\Agent\Service\AgentScratchStorage;
 use Hn\Agent\Service\AgentService;
@@ -919,5 +920,41 @@ class AgentServiceTest extends FunctionalTestCase
         self::assertCount(1, $toolMessages);
         self::assertSame('call_001', $toolMessages[0]['tool_call_id']);
         self::assertSame(2, (int)$this->getTask($taskUid)['status']);
+    }
+
+    public function testReclaimedRunCannotFailTheRunThatClaimedTheTaskAfterIt(): void
+    {
+        $taskUid = $this->createTask('Reclaimed run test', 'Write a long text');
+        $repository = new AgentTaskRepository($this->connectionPool);
+        $tokenOfSecondRun = null;
+
+        $agentService = $this->buildAgentServiceWithMock([
+            function () use ($taskUid, $repository, &$tokenOfSecondRun): array {
+                // While this run's LLM call hangs, agent:run reclaims the
+                // task and another process claims it. Then this call fails,
+                // e.g. at the stream deadline.
+                $this->ageLease($taskUid);
+                $repository->reclaimStaleInProgressTasks(300);
+                $tokenOfSecondRun = $repository->claim($taskUid);
+                throw new \RuntimeException('The LLM response took longer than 600 seconds and was aborted.');
+            },
+        ]);
+
+        try {
+            $agentService->run($taskUid);
+            self::fail('The failing LLM call must surface as an exception');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('600 seconds', $e->getMessage());
+        }
+
+        // The second run still holds the task: neither its status nor its
+        // result was touched by the first run's failure.
+        $task = $this->getTask($taskUid);
+        self::assertSame(1, (int)$task['status']);
+        self::assertStringNotContainsString('600 seconds', (string)$task['result']);
+        self::assertTrue(
+            (new TaskStateMachine($repository))->trigger($taskUid, TaskEvent::End, $tokenOfSecondRun),
+            'The second run must still be able to end its task',
+        );
     }
 }

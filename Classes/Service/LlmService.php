@@ -452,7 +452,10 @@ class LlmService implements LoggerAwareInterface
         if ($effort === '' || $effort === 'off') {
             return;
         }
-        if (!in_array($effort, ['low', 'medium', 'high'], true)) {
+        // `none` is sent as a value: it disables reasoning, which OpenAI
+        // requires for tool calls through Chat Completions from GPT-5.4 on.
+        // `off` instead leaves the parameter out (provider default).
+        if (!in_array($effort, ['none', 'low', 'medium', 'high'], true)) {
             return;
         }
         if ($profile->reasoningStyle === ProviderProfile::REASONING_OBJECT) {

@@ -289,13 +289,15 @@ class AgentService implements LoggerAwareInterface
                 $result = '[Agent stopped: reached maximum of ' . $maxIterations . ' iterations]'
                     . ($result !== '' ? "\n\n" . $result : '');
             }
-            $this->repository->saveResult($taskUid, $result);
-            $this->stateMachine->trigger($taskUid, $reachedLimit ? TaskEvent::Fail : TaskEvent::End);
+            // Bound to this run's claim: if the task was reclaimed and
+            // claimed again meanwhile, the result belongs to that run.
+            $this->repository->saveResult($taskUid, $result, $this->leaseToken);
+            $this->stateMachine->trigger($taskUid, $reachedLimit ? TaskEvent::Fail : TaskEvent::End, $this->leaseToken);
 
             return $finalMessages;
         } catch (\Throwable $e) {
-            $this->repository->saveResult($taskUid, 'Error: ' . $e->getMessage());
-            $this->stateMachine->trigger($taskUid, TaskEvent::Fail);
+            $this->repository->saveResult($taskUid, 'Error: ' . $e->getMessage(), $this->leaseToken);
+            $this->stateMachine->trigger($taskUid, TaskEvent::Fail, $this->leaseToken);
             throw $e;
         }
     }
@@ -758,9 +760,10 @@ class AgentService implements LoggerAwareInterface
      */
     private function rejectTask(int $taskUid, string $reason): never
     {
-        if ($this->repository->claim($taskUid) !== null) {
-            $this->repository->saveResult($taskUid, 'Error: ' . $reason);
-            $this->stateMachine->trigger($taskUid, TaskEvent::Fail);
+        $leaseToken = $this->repository->claim($taskUid);
+        if ($leaseToken !== null) {
+            $this->repository->saveResult($taskUid, 'Error: ' . $reason, $leaseToken);
+            $this->stateMachine->trigger($taskUid, TaskEvent::Fail, $leaseToken);
         }
         throw new \RuntimeException($reason);
     }

@@ -265,14 +265,23 @@ class AgentTaskRepository
      * Assistant-Nachricht (bzw. eines Fehlertexts). Peer zu saveMessages,
      * keine Statusänderung — Aufrufer schreibt vor dem State-Machine-Trigger.
      */
-    public function saveResult(int $taskUid, string $result): void
+    /**
+     * With a lease token, the result is only written while that claim still
+     * holds the task, so a run that was reclaimed cannot overwrite the result
+     * of the run that claimed the task after it.
+     */
+    public function saveResult(int $taskUid, string $result, ?string $leaseToken = null): void
     {
+        $criteria = ['uid' => $taskUid];
+        if ($leaseToken !== null) {
+            $criteria['lease_token'] = $leaseToken;
+        }
         $this->connectionPool
             ->getConnectionForTable(self::TABLE)
             ->update(
                 self::TABLE,
                 ['result' => $result, 'tstamp' => time()],
-                ['uid' => $taskUid],
+                $criteria,
             );
     }
 
