@@ -15,10 +15,15 @@ namespace Hn\Agent\Service;
  *   request, so they are only added for providers listed here.
  * - Reasoning: OpenRouter expects `reasoning: {effort}`, the OpenAI-style
  *   providers a top-level `reasoning_effort`.
+ * - Session ID: OpenRouter groups the requests of one conversation by
+ *   `session_id` and uses it as sticky routing key, which keeps prompt caches
+ *   warm across the iterations of a task. Strict APIs (e.g. Azure OpenAI)
+ *   reject unknown parameters with HTTP 400, so it is only sent to OpenRouter.
  *
  * Unknown hosts get the plain OpenAI-compatible profile: no server tools,
- * `reasoning_effort`. Researched 2026-11 — provider docs:
+ * `reasoning_effort`, no session ID. Researched 2026-11/12 — provider docs:
  * https://openrouter.ai/docs/guides/features/server-tools,
+ * https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request,
  * https://docs.mistral.ai/studio/agents/agent-tools/websearch,
  * https://docs.cortecs.ai/routing/reasoning.
  */
@@ -35,6 +40,7 @@ final class ProviderProfile
         public readonly string $name,
         public readonly array $serverTools,
         public readonly string $reasoningStyle,
+        public readonly bool $supportsSessionId = false,
     ) {}
 
     public static function forApiUrl(string $apiUrl): self
@@ -44,9 +50,9 @@ final class ProviderProfile
         return match (true) {
             // Regional endpoints have no web_fetch engine and reject requests containing it with HTTP 403.
             in_array($host, ['eu.openrouter.ai', 'us.openrouter.ai'], true)
-                => new self('OpenRouter (regional)', [], self::REASONING_OBJECT),
+                => new self('OpenRouter (regional)', [], self::REASONING_OBJECT, true),
             $host === 'openrouter.ai' || str_ends_with($host, '.openrouter.ai')
-                => new self('OpenRouter', ['webFetch' => ['type' => 'openrouter:web_fetch']], self::REASONING_OBJECT),
+                => new self('OpenRouter', ['webFetch' => ['type' => 'openrouter:web_fetch']], self::REASONING_OBJECT, true),
             // Web search exists only in their Responses/Agents APIs, not in chat completions.
             $host === 'api.openai.com' => new self('OpenAI', [], self::REASONING_EFFORT_PARAM),
             $host === 'api.mistral.ai' => new self('Mistral', [], self::REASONING_EFFORT_PARAM),

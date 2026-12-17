@@ -188,6 +188,7 @@ class AgentService implements LoggerAwareInterface
                     $llmPayload,
                     $tools,
                     $onDelta,
+                    $this->sessionIdForTask($taskUid),
                 );
 
                 $this->messageRepository->append($taskUid, $pid, $assistantMessage);
@@ -273,6 +274,20 @@ class AgentService implements LoggerAwareInterface
             $this->stateMachine->trigger($taskUid, TaskEvent::Fail);
             throw $e;
         }
+    }
+
+    /**
+     * Session ID sent with every LLM request of a task, so the provider can
+     * group them and route them to the same backend (prompt caching). The
+     * installation prefix keeps `task-42` of two TYPO3 instances sharing one
+     * API key apart; it is derived from the encryption key without exposing it.
+     */
+    private function sessionIdForTask(int $taskUid): string
+    {
+        $encryptionKey = (string)($GLOBALS['TYPO3_CONF_VARS']['SYS']['encryptionKey'] ?? '');
+        $installation = substr(hash_hmac('sha256', 'agent-session-id', $encryptionKey), 0, 8);
+
+        return $installation . '-task-' . $taskUid;
     }
 
     /**

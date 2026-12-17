@@ -64,6 +64,8 @@ class LlmService implements LoggerAwareInterface
      * $deltaType is one of 'content', 'tool_call', 'finish'.
      *
      * @param callable(string, array): void|null $onDelta
+     * @param string|null $sessionId Identifies the conversation (one agent task) across requests.
+     *                               Only sent to providers that support it, see ProviderProfile.
      * @return array Aggregated assistant message (role + content + tool_calls)
      * @throws \RuntimeException on HTTP or API errors
      */
@@ -71,8 +73,9 @@ class LlmService implements LoggerAwareInterface
         array $messages,
         array $tools = [],
         ?callable $onDelta = null,
+        ?string $sessionId = null,
     ): array {
-        $body = $this->buildRequestBody($messages, $tools, true);
+        $body = $this->buildRequestBody($messages, $tools, true, null, $sessionId);
         $response = $this->executeRequest($body, true);
 
         return $this->parseSseStream(
@@ -90,7 +93,7 @@ class LlmService implements LoggerAwareInterface
      *
      * @return array<string, mixed>
      */
-    protected function buildRequestBody(array $messages, array $tools, bool $stream, ?string $modelOverride = null): array
+    protected function buildRequestBody(array $messages, array $tools, bool $stream, ?string $modelOverride = null, ?string $sessionId = null): array
     {
         $config = $this->getConfig();
         $body = [
@@ -104,6 +107,9 @@ class LlmService implements LoggerAwareInterface
             $body['tools'] = $tools;
         }
         $profile = ProviderProfile::forApiUrl($config['apiUrl']);
+        if ($profile->supportsSessionId && $sessionId !== null && $sessionId !== '') {
+            $body['session_id'] = $sessionId;
+        }
         $this->applyServerTools($body, $config, $profile);
         $this->applyReasoning($body, $config, $profile);
         return $body;

@@ -27,7 +27,7 @@ class LlmServiceRequestBodyTest extends FunctionalTestCase
     ];
 
     /**
-     * @return object{build: callable(array, array, bool, ?string): array}
+     * @return object{build: callable(array, array, bool, ?string, ?string): array}
      */
     private function buildService(): object
     {
@@ -35,9 +35,9 @@ class LlmServiceRequestBodyTest extends FunctionalTestCase
             GeneralUtility::makeInstance(RequestFactory::class),
             GeneralUtility::makeInstance(ExtensionConfiguration::class),
         ) extends LlmService {
-            public function build(array $messages, array $tools, bool $stream, ?string $modelOverride = null): array
+            public function build(array $messages, array $tools, bool $stream, ?string $modelOverride = null, ?string $sessionId = null): array
             {
-                return $this->buildRequestBody($messages, $tools, $stream, $modelOverride);
+                return $this->buildRequestBody($messages, $tools, $stream, $modelOverride, $sessionId);
             }
         };
     }
@@ -196,5 +196,64 @@ class LlmServiceRequestBodyTest extends FunctionalTestCase
 
         self::assertArrayNotHasKey('reasoning', $body);
         self::assertArrayNotHasKey('reasoning_effort', $body);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function openRouterEndpointsProvider(): array
+    {
+        return [
+            'OpenRouter' => ['https://openrouter.ai/api/v1/'],
+            'OpenRouter EU' => ['https://eu.openrouter.ai/api/v1/'],
+            'OpenRouter US' => ['https://us.openrouter.ai/api/v1/'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('openRouterEndpointsProvider')]
+    public function testSessionIdIsSentToOpenRouter(string $apiUrl): void
+    {
+        $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent']['apiKey'] = 'test-key';
+        $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent']['apiUrl'] = $apiUrl;
+
+        $body = $this->buildService()->build([['role' => 'user', 'content' => 'Hi']], [], true, null, 'abc12345-task-42');
+
+        self::assertSame('abc12345-task-42', $body['session_id']);
+    }
+
+    public function testSessionIdIsOmittedWhenNullOrEmpty(): void
+    {
+        $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent']['apiKey'] = 'test-key';
+        $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent']['apiUrl'] = 'https://openrouter.ai/api/v1/';
+        $service = $this->buildService();
+
+        self::assertArrayNotHasKey('session_id', $service->build([['role' => 'user', 'content' => 'Hi']], [], true));
+        self::assertArrayNotHasKey('session_id', $service->build([['role' => 'user', 'content' => 'Hi']], [], true, null, ''));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function providersWithoutSessionIdProvider(): array
+    {
+        return [
+            'OpenAI' => ['https://api.openai.com/v1/'],
+            'Mistral' => ['https://api.mistral.ai/v1/'],
+            'Cortecs' => ['https://api.cortecs.ai/v1/'],
+            // Strict APIs reject unknown parameters with HTTP 400.
+            'Azure OpenAI' => ['https://example.openai.azure.com/openai/v1/'],
+            'unknown / self-hosted' => ['http://localhost:1234/v1/'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('providersWithoutSessionIdProvider')]
+    public function testSessionIdIsNotSentToOtherProviders(string $apiUrl): void
+    {
+        $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent']['apiKey'] = 'test-key';
+        $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent']['apiUrl'] = $apiUrl;
+
+        $body = $this->buildService()->build([['role' => 'user', 'content' => 'Hi']], [], true, null, 'abc12345-task-42');
+
+        self::assertArrayNotHasKey('session_id', $body);
     }
 }
