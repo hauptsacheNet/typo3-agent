@@ -33,7 +33,7 @@ class AgentRunCommand extends Command
         $this->setHelp('Picks up pending agent tasks and processes them through the LLM agent loop. Can also resume failed or in-progress tasks by UID.');
         $this->addOption('task', 't', InputOption::VALUE_REQUIRED, 'Process a specific task by UID (any status except ended)');
         $this->addOption('limit', 'l', InputOption::VALUE_REQUIRED, 'Maximum number of pending tasks to process', '10');
-        $this->addOption('timeout-seconds', 's', InputOption::VALUE_REQUIRED, 'Seconds without a lease heartbeat after which In Progress tasks count as stranded (e.g. by a PHP timeout) and are reset to Pending before the pending scan. A running task renews its lease every loop iteration, after every tool call and while the LLM response streams, so this only has to exceed the longest single tool call', '300');
+        $this->addOption('timeout-seconds', 's', InputOption::VALUE_REQUIRED, 'Seconds without a lease heartbeat after which In Progress tasks count as stranded (e.g. by a PHP timeout) and are reset to Pending before the pending scan. A running task renews its lease every loop iteration, after every tool call and while the LLM response streams (at most every 30 s, on any chunk incl. keepalives; a stream silent for 60 s is aborted). Keep this well above the longest single tool call plus 90 s', '300');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int

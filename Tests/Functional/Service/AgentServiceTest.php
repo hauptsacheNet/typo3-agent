@@ -151,21 +151,25 @@ class AgentServiceTest extends FunctionalTestCase
     }
 
     /**
-     * @param list<array<string, mixed>|\Closure(?callable): array<string, mixed>> $responses
+     * @param list<array<string, mixed>|\Closure(?callable, ?callable): array<string, mixed>> $responses
      *        A closure stands in for an LLM call that does something while it
-     *        runs; it receives the delta callback the agent passed in.
+     *        runs; it receives the delta and activity callbacks the agent
+     *        passed in.
      */
-    private function buildAgentServiceWithMock(array $responses, ?ResourceFactory $resourceFactory = null): AgentService
-    {
+    private function buildAgentServiceWithMock(
+        array $responses,
+        ?ResourceFactory $resourceFactory = null,
+        ?AgentTaskRepository $taskRepository = null,
+    ): AgentService {
         $callIndex = 0;
         $llmStub = $this->createStub(LlmService::class);
         $llmStub->method('chatCompletionStream')->willReturnCallback(
-            function (array $messages, array $tools = [], ?callable $onDelta = null) use (&$callIndex, $responses) {
+            function (array $messages, array $tools = [], ?callable $onDelta = null, ?callable $onActivity = null) use (&$callIndex, $responses) {
                 if ($callIndex >= count($responses)) {
                     throw new \RuntimeException('LlmService mock exhausted: no more responses');
                 }
                 $response = $responses[$callIndex++];
-                return $response instanceof \Closure ? $response($onDelta) : $response;
+                return $response instanceof \Closure ? $response($onDelta, $onActivity) : $response;
             }
         );
 
@@ -179,7 +183,7 @@ class AgentServiceTest extends FunctionalTestCase
             GeneralUtility::makeInstance(AgentToolRegistry::class),
             GeneralUtility::makeInstance(ExtensionConfiguration::class),
             $this->connectionPool,
-            new AgentTaskRepository($this->connectionPool),
+            $taskRepository ?? new AgentTaskRepository($this->connectionPool),
             $this->messageRepository,
             new TaskStateMachine(new AgentTaskRepository($this->connectionPool)),
             $attachmentService,
@@ -789,24 +793,25 @@ class AgentServiceTest extends FunctionalTestCase
         self::assertSame(2, (int)$this->getTask($taskUid)['status']);
     }
 
-    public function testStreamedDeltasRenewLeaseDuringLongLlmCall(): void
+    public function testStreamActivityRenewsLeaseDuringLongLlmCall(): void
     {
         $taskUid = $this->createTask('Stream lease test', 'Write a long text');
         $repository = new AgentTaskRepository($this->connectionPool);
         $reclaimedDuringRun = null;
 
         $agentService = $this->buildAgentServiceWithMock([
-            function (?callable $onDelta) use ($taskUid, $repository, &$reclaimedDuringRun): array {
+            function (?callable $onDelta, ?callable $onActivity) use ($taskUid, $repository, &$reclaimedDuringRun): array {
                 // One LLM response that streams for longer than the timeout:
-                // the lease ages, then the next chunk arrives.
+                // the lease ages, then the next chunk arrives. It may be a
+                // keepalive comment that carries no delta at all.
                 $this->ageLease($taskUid);
-                self::assertNotNull($onDelta, 'The agent must pass a delta callback even without a progress listener');
-                $onDelta('content', ['text' => 'Still writing']);
+                self::assertNotNull($onActivity, 'The agent must pass an activity callback even without a progress listener');
+                $onActivity();
                 $reclaimedDuringRun = $repository->reclaimStaleInProgressTasks(300);
                 return ['role' => 'assistant', 'content' => 'Still writing.'];
             },
         ]);
-        // No throttling, so the single delta of this test triggers a heartbeat.
+        // No throttling, so the single chunk of this test triggers a heartbeat.
         (new \ReflectionProperty(AgentService::class, 'streamHeartbeatIntervalSeconds'))->setValue($agentService, 0);
 
         // No progress callback: the CLI path, where the stream used to run
@@ -823,11 +828,11 @@ class AgentServiceTest extends FunctionalTestCase
         $tstampAfterDelta = null;
 
         $agentService = $this->buildAgentServiceWithMock([
-            function (?callable $onDelta) use ($taskUid, &$tstampAfterDelta): array {
-                // The iteration-start heartbeat was just written; a delta
+            function (?callable $onDelta, ?callable $onActivity) use ($taskUid, &$tstampAfterDelta): array {
+                // The iteration-start heartbeat was just written; a chunk
                 // right after it must not cost another UPDATE.
                 $this->ageLease($taskUid);
-                $onDelta('content', ['text' => 'chunk']);
+                $onActivity();
                 $tstampAfterDelta = (int)$this->getTask($taskUid)['tstamp'];
                 return ['role' => 'assistant', 'content' => 'chunk'];
             },
@@ -847,14 +852,72 @@ class AgentServiceTest extends FunctionalTestCase
             $connection->insert('tx_agent_task', [
                 'pid' => 0, 'title' => 'Inactive ' . $status, 'prompt' => '', 'status' => $status, 'result' => '',
                 'cruser_id' => 1, 'crdate' => $staleTstamp, 'tstamp' => $staleTstamp, 'deleted' => 0, 'hidden' => 0,
+                'lease_token' => 'token',
             ]);
             $taskUid = (int)$connection->lastInsertId();
 
-            $repository->refreshLease($taskUid);
+            $repository->refreshLease($taskUid, 'token');
 
             $task = $this->getTask($taskUid);
             self::assertSame($status, (int)$task['status'], 'Status ' . $status . ' must not change');
             self::assertSame($staleTstamp, (int)$task['tstamp'], 'Status ' . $status . ' must keep its tstamp');
         }
+    }
+
+    public function testStaleRunCannotRenewTheLeaseOfALaterClaim(): void
+    {
+        $taskUid = $this->createTask('Token test', 'Write a long text');
+        $repository = new AgentTaskRepository($this->connectionPool);
+
+        // Run A claims the task, stalls past the timeout and is reclaimed;
+        // run B claims it afterwards.
+        $tokenA = $repository->claim($taskUid);
+        self::assertNotNull($tokenA);
+        $this->ageLease($taskUid);
+        self::assertSame(1, $repository->reclaimStaleInProgressTasks(300));
+        $tokenB = $repository->claim($taskUid);
+        self::assertNotNull($tokenB);
+        self::assertNotSame($tokenA, $tokenB);
+
+        // Run B stalls too. A heartbeat of run A must not hide that.
+        $this->ageLease($taskUid);
+        $repository->refreshLease($taskUid, $tokenA);
+        self::assertLessThanOrEqual(time() - 600, (int)$this->getTask($taskUid)['tstamp']);
+
+        $repository->refreshLease($taskUid, $tokenB);
+        self::assertGreaterThan(time() - 600, (int)$this->getTask($taskUid)['tstamp']);
+    }
+
+    public function testFailingHeartbeatDoesNotAbortTheRun(): void
+    {
+        $taskUid = $this->createTask('Heartbeat failure test', 'Show the page tree');
+        $failingRepository = new class($this->connectionPool) extends AgentTaskRepository {
+            public function refreshLease(int $taskUid, string $leaseToken): void
+            {
+                throw new \RuntimeException('Database went away');
+            }
+        };
+
+        $agentService = $this->buildAgentServiceWithMock([
+            [
+                'role' => 'assistant',
+                'content' => null,
+                'tool_calls' => [
+                    ['id' => 'call_001', 'type' => 'function', 'function' => ['name' => 'GetPageTree', 'arguments' => '{"depth": 1}']],
+                ],
+            ],
+            ['role' => 'assistant', 'content' => 'Done.'],
+        ], taskRepository: $failingRepository);
+        $agentService->run($taskUid);
+
+        // The tool result is recorded although the heartbeat after the tool
+        // call failed, and the run ends normally.
+        $toolMessages = array_values(array_filter(
+            $this->messageRepository->findByTask($taskUid),
+            static fn(array $m): bool => ($m['role'] ?? '') === 'tool',
+        ));
+        self::assertCount(1, $toolMessages);
+        self::assertSame('call_001', $toolMessages[0]['tool_call_id']);
+        self::assertSame(2, (int)$this->getTask($taskUid)['status']);
     }
 }

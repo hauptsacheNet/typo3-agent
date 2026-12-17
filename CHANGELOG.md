@@ -194,7 +194,9 @@ instructions.
 - `agent:run` no longer starts a second, concurrent run of a task that is still
   running. A running task now renews its lease while it works, so
   `--timeout-seconds` counts from the last activity instead of the start of
-  the run.
+  the run. Keep it well above the longest single tool call plus 90 seconds.
+  The renewal is bound to the run that claimed the task (new column
+  `tx_agent_task.lease_token`, added by the schema update).
 - The new-task prompt is hidden for users without any workspace instead of
   asking them to switch to a workspace they cannot select.
 - The workspace overview in the chat no longer fails when a changed record sits

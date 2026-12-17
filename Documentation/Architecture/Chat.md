@@ -84,14 +84,21 @@ Ended / Failed / Cancelled ──────────────►     │
   as a heartbeat (`AgentService::heartbeat()` →
   `AgentTaskRepository::refreshLease()`): at the start of every iteration,
   after every tool call, and at most every 30 seconds while an LLM response
-  streams. The heartbeat is a CAS on `status = InProgress`, so it never
-  revives a cancelled or finished task. A live run is therefore only
-  reclaimed when a single step goes longer than the timeout without a
-  heartbeat: a tool call that runs that long, or a stream that stalls (the
-  60-second stream read timeout normally aborts that first). **Remaining
-  limitation:** if that happens and another process claims the task, the
-  first run does not notice, because the status is InProgress for both; both
-  runs then execute tools. Detecting it would need a per-run lease token.
+  streams. Any chunk of the stream counts, SSE keepalive comments included
+  (`LlmService` reports it via the `$onActivity` callback). The heartbeat is
+  a CAS on `status = InProgress` and on the `lease_token` that `claim()`
+  wrote for this run, so it never revives a cancelled or finished task, and
+  a run that was reclaimed cannot keep the lease of the next claim alive. A
+  failed heartbeat is only logged and does not abort the run.
+- Between two heartbeats, up to 30 seconds plus the gap to the next chunk
+  pass while streaming (the 60-second stream read timeout bounds the gap),
+  plus the duration of the first tool call after the stream. The timeout of
+  `agent:run` must therefore stay well above the longest single tool call
+  plus 90 seconds. **Remaining limitation:** if a run still misses its
+  deadline and another process claims the task, the first run does not
+  stop, because the status is InProgress for both; both runs then execute
+  tools. Only its heartbeats stop counting, because its token no longer
+  matches.
 
 ---
 
@@ -437,8 +444,9 @@ steps is described in the 0.2.0 section of [CHANGELOG.md](../../CHANGELOG.md).
   must be promoted to a public storage (`PromoteScratchFile`, or
   automatically when written as a `sys_file_reference`) before a regular
   record can use it.
-- **Lease**: the InProgress status set by `claim()`, kept alive by the
-  loop's heartbeat on `tstamp`. Only the lease holder runs the loop, unless
+- **Lease**: the InProgress status and the `lease_token` set by `claim()`,
+  kept alive by the loop's heartbeat on `tstamp`. Only the lease holder runs
+  the loop, unless
   one step runs longer than the reclaim timeout of `agent:run` without a
   heartbeat (see section 1); terminal transitions go through
   `TaskStateMachine`.

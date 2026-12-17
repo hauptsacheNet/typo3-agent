@@ -30,7 +30,7 @@ class LlmServiceStreamParsingTest extends FunctionalTestCase
     /**
      * Build a test-only LlmService subclass that exposes parseSseStream().
      *
-     * @return object{parse: callable(StreamInterface, callable): array}
+     * @return object{parse: callable(StreamInterface, callable, ?callable): array}
      */
     private function buildParser(): object
     {
@@ -38,9 +38,9 @@ class LlmServiceStreamParsingTest extends FunctionalTestCase
             GeneralUtility::makeInstance(RequestFactory::class),
             GeneralUtility::makeInstance(ExtensionConfiguration::class),
         ) extends LlmService {
-            public function parse(StreamInterface $body, callable $onDelta): array
+            public function parse(StreamInterface $body, callable $onDelta, ?callable $onActivity = null): array
             {
-                return $this->parseSseStream($body, $onDelta);
+                return $this->parseSseStream($body, $onDelta, $onActivity);
             }
         };
         return $service;
@@ -111,6 +111,35 @@ class LlmServiceStreamParsingTest extends FunctionalTestCase
         $finish = array_values(array_filter($deltas, fn($d) => $d[0] === 'finish'));
         self::assertCount(1, $finish);
         self::assertSame('stop', $finish[0][1]['reason']);
+    }
+
+    public function testKeepaliveCommentsReportActivityWithoutDeltas(): void
+    {
+        // Providers send SSE comments to keep an idle connection open while
+        // the model is still thinking. They carry no delta, but the caller
+        // must still learn that the connection is alive (lease heartbeat).
+        $keepalive = ": OPENROUTER PROCESSING\n\n";
+        $sse = $keepalive . $keepalive . $keepalive
+            . "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\n"
+            . "data: [DONE]\n\n";
+
+        $deltas = [];
+        $activity = 0;
+        $parser = $this->buildParser();
+        $message = $parser->parse(
+            $this->chunkedStream($sse, strlen($keepalive)),
+            function (string $type, array $p) use (&$deltas): void {
+                $deltas[] = $type;
+            },
+            function () use (&$activity): void {
+                $activity++;
+            },
+        );
+
+        self::assertSame('Hi', $message['content']);
+        self::assertSame(['content', 'finish'], $deltas);
+        // Every chunk counts, the three keepalive-only chunks included.
+        self::assertGreaterThanOrEqual(4, $activity);
     }
 
     public function testToolCallArgumentsAreConcatenatedAcrossChunks(): void

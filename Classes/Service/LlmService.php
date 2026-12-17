@@ -61,9 +61,14 @@ class LlmService implements LoggerAwareInterface
      * with the same shape as chatCompletion().
      *
      * $onDelta signature: (string $deltaType, array $payload): void where
-     * $deltaType is one of 'content', 'tool_call', 'finish'.
+     * $deltaType is one of 'content', 'reasoning', 'tool_call', 'finish'.
+     *
+     * $onActivity is invoked for every chunk read from the stream, including
+     * chunks that carry no delta (SSE keepalive comments, reasoning_details
+     * only). It tells the caller that the connection is still alive.
      *
      * @param callable(string, array): void|null $onDelta
+     * @param callable(): void|null $onActivity
      * @return array Aggregated assistant message (role + content + tool_calls)
      * @throws \RuntimeException on HTTP or API errors
      */
@@ -71,6 +76,7 @@ class LlmService implements LoggerAwareInterface
         array $messages,
         array $tools = [],
         ?callable $onDelta = null,
+        ?callable $onActivity = null,
     ): array {
         $body = $this->buildRequestBody($messages, $tools, true);
         $response = $this->executeRequest($body, true);
@@ -78,6 +84,7 @@ class LlmService implements LoggerAwareInterface
         return $this->parseSseStream(
             $response->getBody(),
             $onDelta ?? static function (string $deltaType, array $payload): void {},
+            $onActivity,
         );
     }
 
@@ -195,9 +202,10 @@ class LlmService implements LoggerAwareInterface
      *
      * @param StreamInterface $body
      * @param callable(string $deltaType, array $payload): void $onDelta
+     * @param callable(): void|null $onActivity Invoked for every non-empty chunk read
      * @return array{role: string, content: string|null, tool_calls?: array}
      */
-    protected function parseSseStream(StreamInterface $body, callable $onDelta): array
+    protected function parseSseStream(StreamInterface $body, callable $onDelta, ?callable $onActivity = null): array
     {
         $buffer = '';
         $contentParts = [];
@@ -215,6 +223,9 @@ class LlmService implements LoggerAwareInterface
             if ($chunk === '') {
                 // read() may return '' on a transient pause; loop again until eof()
                 continue;
+            }
+            if ($onActivity !== null) {
+                $onActivity();
             }
             $buffer .= $chunk;
 

@@ -9,6 +9,7 @@ CREATE TABLE tx_agent_task (
     return_url text,
     workspace_id int(11) unsigned DEFAULT '0' NOT NULL,
     chat_messages int(11) unsigned DEFAULT '0' NOT NULL,
+    lease_token varchar(32) DEFAULT '' NOT NULL,
 );
 
 CREATE TABLE tx_agent_message (
