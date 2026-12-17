@@ -242,8 +242,10 @@ XML;
                 // is_browsable MUST be 1 — ResourceStorage::checkFolderActionPermission()
                 // treats it as a storage capability and blocks *all* folder reads
                 // (hasFolderInFolder, getFolderInFolder, addFile) when it's 0,
-                // regardless of setEvaluatePermissions(). is_public=0 already
-                // guarantees files are not web-reachable.
+                // regardless of setEvaluatePermissions(). is_public=0 only stops
+                // FAL from generating public URLs; it does not block direct HTTP
+                // requests. Web access is denied by the folder's location
+                // (Composer) or its .htaccess (see class comment).
                 'is_browsable' => 1,
                 'is_public' => 0,
                 'is_writable' => 1,
