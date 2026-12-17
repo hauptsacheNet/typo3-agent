@@ -71,13 +71,20 @@ Ended / Failed / Cancelled ──────────────►     │
 ```
 
 - `AgentTaskRepository::claim()` acquires the lease. Because its predicate is
-  `status != InProgress`, two processes can never run the same task.
+  `status != InProgress`, two processes cannot claim the same task at the
+  same time. This is not a full guarantee of exclusive execution: see the
+  reclaim below.
 - `TaskStateMachine` only moves a task **out of** InProgress
   (`AgentTaskRepository::casFromInProgress()`), so a Cancel that arrives
   first is never overwritten by a later End/Fail.
 - `AgentTaskRepository::reclaimStaleInProgressTasks()` (used by the
   `agent:run` CLI command) resets InProgress tasks older than a timeout
-  back to Pending.
+  (`--timeout-seconds`, default 300) back to Pending. The age is measured
+  from the task's `tstamp`, which is set by `claim()` and status changes but
+  not refreshed while the loop runs. **Known limitation:** a run that takes
+  longer than the timeout, browser stream or CLI, can be reclaimed and
+  claimed again while it is still running; both runs then execute tools.
+  Keep the timeout well above the longest expected run.
 
 ---
 
@@ -424,5 +431,6 @@ steps is described in the 0.2.0 section of [CHANGELOG.md](../../CHANGELOG.md).
   automatically when written as a `sys_file_reference`) before a regular
   record can use it.
 - **Lease**: the InProgress status set by `claim()`. Only the lease
-  holder runs the loop; terminal transitions go through
+  holder runs the loop, unless the lease outlives the reclaim timeout of
+  `agent:run` (see section 1); terminal transitions go through
   `TaskStateMachine`.

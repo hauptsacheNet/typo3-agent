@@ -220,7 +220,7 @@ $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent'] = array_merge(
         'apiUrl' => 'https://api.openai.com/v1/',
         'apiKey' => getenv('OPENAI_API_KEY'),
         'model' => 'gpt-5.6-terra',
-        'reasoningEffort' => 'off',
+        'reasoningEffort' => 'low',
         'webFetch' => '0',
     ],
 );
@@ -228,7 +228,7 @@ $GLOBALS['TYPO3_CONF_VARS']['EXTENSIONS']['agent'] = array_merge(
 
 - **Expected to work, not regularly tested by us.**
 - This extension calls tools through the Chat Completions API (`/chat/completions`). OpenAI's newer models only call tools through its Responses API, so they cannot be used here directly: GPT-6 Astra, GPT-6.1 Sol and GPT-6.2 Sol/Astra (OpenAI changelog, 2026-11-17). `gpt-6-luna` calls tools in Chat Completions only with `reasoning_effort: none`, a value this extension cannot send yet.
-- `gpt-5.6-terra` with reasoning turned off (`reasoningEffort = off`) is the combination OpenAI's function-calling guide uses for Chat Completions. Other models may work as well; try them on a test page first.
+- `gpt-5.6-terra` lists Chat Completions and function calling on its model page, without restricting the reasoning effort. Its default effort is `medium`; `low` keeps answers faster and cheaper. OpenAI's function-calling guide uses it with reasoning disabled (`none`), which this extension cannot send yet. With `reasoningEffort = off` no parameter is sent and the model runs at its default. Other models may work as well; try them on a test page first.
 - To use the newer OpenAI models, route them through OpenRouter instead.
 
 Sources: [OpenAI changelog](https://developers.openai.com/api/docs/changelog), [function calling guide](https://developers.openai.com/api/docs/guides/function-calling), [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning).
@@ -515,7 +515,7 @@ Chats started in the backend run right away, without the scheduler. Set up the f
 
 | Command | Suggested interval | Why |
 |---------|--------------------|-----|
-| `agent:run` | every 5 minutes | Runs all pending tasks, e.g. those created in the List module or by an import. Before that it resets tasks that are stuck in *In Progress* because the PHP process died (for example by a timeout) to *Pending*, so they are resumed. A task counts as stuck after `--timeout-seconds` (default 300). |
+| `agent:run` | every 5 minutes | Runs all pending tasks, e.g. those created in the List module or by an import. Before that it resets tasks that are stuck in *In Progress* because the PHP process died (for example by a timeout) to *Pending*, so they are resumed. A task counts as stuck after `--timeout-seconds` (default 300), measured from its start, not its last activity. Set it well above your longest agent run, e.g. `--timeout-seconds=1800`: a run that is still going after the timeout is started a second time. |
 | `cleanup:versions` (from EXT:workspaces) | daily | Cleans up workspace versions that no longer belong to an existing workspace, e.g. after a workspace was deleted. Such orphaned versions can break the workspace overview, and with it the list of changes that **AI Agent › Tasks** shows for a task. |
 
 Run `bin/typo3 cleanup:versions --dry-run -v` once by hand before scheduling it, to see what it would change. Check `bin/typo3 help cleanup:versions` for the `--action` option that matches your setup; `--action=invalid_workspace` moves versions of deleted workspaces back to the Live workspace.
