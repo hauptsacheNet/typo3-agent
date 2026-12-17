@@ -219,7 +219,9 @@ follow-up, the user bubble is added optimistically before the request.
 On `done`, the local list is **replaced** by the authoritative `messages`
 payload (after `mergeToolResults()` folds tool messages into their
 assistant's `tool_calls`), so after a `done` event the browser view
-matches the DB view exactly. A stream that ends without `done` (Stop
+matches the DB view, with one exception: the merge keeps only the
+`content` of each tool result, so attachments of tool results are not
+shown after `done`. A stream that ends without `done` (Stop
 button, `error`, lost connection) leaves the local list as it was: it may
 hold a partial assistant message while the server keeps persisting. The
 DB view is restored the next time the chat is loaded.
@@ -380,8 +382,10 @@ name or as `zzz_deleted_messages`, turns attachment refs into
 `sys_file_reference` rows, flattens multimodal tool content to text,
 derives `tool_name` from the preceding `tool_calls`, fills the
 `chat_messages` counter, and NULLs the legacy value. A task whose legacy
-value is not a JSON list of messages is skipped and keeps that value; the
-wizard reports it and still finishes successfully. Each task is migrated
+value contains no message object at all is skipped and keeps that value;
+the wizard reports it and still finishes successfully. Entries that are not
+message objects inside an otherwise valid value are dropped without a
+report, so the column should be backed up before the wizard runs. Each task is migrated
 in one transaction, so the three tables must use the same database
 connection; the wizard refuses to run otherwise. The order of the upgrade
 steps is described in the 0.2.0 section of [CHANGELOG.md](../../CHANGELOG.md).

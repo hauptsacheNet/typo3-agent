@@ -67,7 +67,10 @@ and permissions survive the update if you follow these steps in this order.
    > or the chat histories are lost.
 
 4. **Run the upgrade wizards** right after the schema update, before editors
-   continue their chats, in the Install Tool (*Upgrade › Upgrade Wizard*) or on
+   continue their chats. Back up the `tx_agent_task.messages` column first:
+   in a value that mixes message objects with other entries, the wizard
+   migrates the messages and drops the other entries without reporting them.
+   Run the wizards in the Install Tool (*Upgrade › Upgrade Wizard*) or on
    the command line:
 
    ```bash
@@ -85,9 +88,14 @@ and permissions survive the update if you follow these steps in this order.
 5. **Clean up.** Once the wizards ran, the emptied `messages` column can be
    removed with the "Remove" steps of *Analyze Database Structure*. First check
    the output of `agent_migrateTaskMessages`: it ends with "Migrated N task(s),
-   skipped M." and names each skipped task. Skipped tasks have a legacy value
-   that is not a JSON list of messages; the wizard leaves it in the column.
-   Inspect and save those values before you remove the column.
+   skipped M." and names each skipped task. A task is skipped when its legacy
+   value contains no message object at all; the wizard leaves it in the column.
+   Saving those values keeps a copy, but does not restore the chat. To
+   restore a skipped task, turn its value into a JSON list of message objects
+   (a single object, for example, wrapped in `[ ]`), mark the wizard as undone
+   with `vendor/bin/typo3 upgrade:mark:undone agent_migrateTaskMessages` and
+   run it again. It only touches tasks that still have a legacy value. Remove
+   the column only after that.
 
 ### Breaking changes
 
