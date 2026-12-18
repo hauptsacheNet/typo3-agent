@@ -267,14 +267,16 @@ class AgentTaskRepository
      */
     /**
      * With a lease token, the result is only written while that claim still
-     * holds the task, so a run that was reclaimed cannot overwrite the result
-     * of the run that claimed the task after it.
+     * holds the task and the task is still In Progress: a run that was
+     * reclaimed cannot overwrite the result of the run that claimed the task
+     * after it, and a run that the user cancelled does not write over it.
      */
     public function saveResult(int $taskUid, string $result, ?string $leaseToken = null): void
     {
         $criteria = ['uid' => $taskUid];
         if ($leaseToken !== null) {
             $criteria['lease_token'] = $leaseToken;
+            $criteria['status'] = TaskStatus::InProgress->value;
         }
         $this->connectionPool
             ->getConnectionForTable(self::TABLE)

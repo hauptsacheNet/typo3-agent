@@ -360,7 +360,7 @@ Files take two steps before they appear on the website:
 
 1. **Chat uploads go into the agent's own storage.** Files you attach in the chat, and images the agent extracts from documents, are stored in a separate, non-public file storage called **Agent Scratch** in `var/agent-scratch/`: your uploads in `user_{backend user uid}/`, files created during a task in `task_{task uid}/`. The extension creates the storage on first use; you do not need to set anything up.
 
-   In Composer installations this folder is outside the web root, so nothing in it can be reached from the website. In classic installations (TER package) it lies inside the web root. The extension writes a `.htaccess` into `var/agent-scratch/` that denies all access, which covers Apache when `AllowOverride` allows it. Wherever that file has no effect (Apache with `AllowOverride None`, nginx, other web servers), deny access to `var/agent-scratch/` in the server configuration. For Apache, with the real path of your site:
+   In Composer installations this folder is outside the web root, so nothing in it can be reached from the website. In classic installations (TER package) it lies inside the web root. The extension writes a `.htaccess` into `var/agent-scratch/` that denies all access, which covers Apache when `AllowOverride` allows it. In classic installations the agent refuses to use the storage if it cannot write that file. Wherever that file has no effect (Apache with `AllowOverride None`, nginx, other web servers), deny access to `var/agent-scratch/` in the server configuration. For Apache, with the real path of your site:
 
    ```apache
    <Directory "/path/to/site/var/agent-scratch">

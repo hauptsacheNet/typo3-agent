@@ -7,6 +7,7 @@ namespace Hn\Agent\Service;
 use Hn\Agent\Domain\AgentInstructionRepository;
 use Hn\Agent\Domain\AgentMessageRepository;
 use Hn\Agent\Domain\AgentTaskRepository;
+use Hn\Agent\Domain\LeaseLostException;
 use Hn\Agent\Domain\TaskEvent;
 use Hn\Agent\Domain\TaskStateMachine;
 use Hn\Agent\Domain\TaskStatus;
@@ -130,9 +131,9 @@ class AgentService implements LoggerAwareInterface
             }
             $this->leaseToken = $leaseToken;
         } else {
-            // Initial processing. Pending = newAction just created the task and the agent
-            // has never run; the initial conversation (system + synthetic GetPage/ReadTable
-            // + user) is already persisted.
+            // Initial processing. Pending = the agent has never run. Tasks
+            // created in the chat module already have their initial
+            // conversation (system + user + synthetic GetPage/ReadTable).
             $isFreshTask = (int)$task['status'] === TaskStatus::Pending->value;
 
             $leaseToken = $this->repository->claim($taskUid);
@@ -140,6 +141,25 @@ class AgentService implements LoggerAwareInterface
                 throw new \RuntimeException('Task #' . $taskUid . ' could not be claimed (already in progress by another process?).');
             }
             $this->leaseToken = $leaseToken;
+
+            // Tasks created in the List module or by an import only have a
+            // title and a prompt: build their conversation now, under the
+            // lease, so two processes cannot both do it.
+            if ($this->messageRepository->findByTask($taskUid) === []) {
+                try {
+                    $this->persistInitialMessages(
+                        $taskUid,
+                        $pid,
+                        (string)($task['context_table'] ?? ''),
+                        (int)($task['context_uid'] ?? 0),
+                        (string)($task['prompt'] ?? ''),
+                    );
+                } catch (\Throwable $e) {
+                    $this->repository->saveResult($taskUid, 'Error: ' . $e->getMessage(), $this->leaseToken);
+                    $this->stateMachine->trigger($taskUid, TaskEvent::Fail, $this->leaseToken);
+                    throw $e;
+                }
+            }
 
             if ($isFreshTask && $progress !== null) {
                 $messages = $this->messageRepository->findByTask($taskUid);
@@ -292,7 +312,9 @@ class AgentService implements LoggerAwareInterface
             // Bound to this run's claim: if the task was reclaimed and
             // claimed again meanwhile, the result belongs to that run.
             $this->repository->saveResult($taskUid, $result, $this->leaseToken);
-            $this->stateMachine->trigger($taskUid, $reachedLimit ? TaskEvent::Fail : TaskEvent::End, $this->leaseToken);
+            if (!$this->stateMachine->trigger($taskUid, $reachedLimit ? TaskEvent::Fail : TaskEvent::End, $this->leaseToken)) {
+                $this->assertRunStillOwnsTask($taskUid);
+            }
 
             return $finalMessages;
         } catch (\Throwable $e) {
@@ -300,6 +322,29 @@ class AgentService implements LoggerAwareInterface
             $this->stateMachine->trigger($taskUid, TaskEvent::Fail, $this->leaseToken);
             throw $e;
         }
+    }
+
+    /**
+     * Called when the final transition of a run was refused. A cancel by the
+     * user is a regular outcome. Otherwise the task was reclaimed and claimed
+     * by another run, which now owns its result and status; the caller must
+     * learn that instead of reporting this run as completed.
+     *
+     * @throws LeaseLostException
+     */
+    private function assertRunStillOwnsTask(int $taskUid): void
+    {
+        $task = $this->repository->findByUid($taskUid);
+        if ($task !== false
+            && (int)$task['status'] === TaskStatus::Cancelled->value
+            && (string)($task['lease_token'] ?? '') === $this->leaseToken
+        ) {
+            return;
+        }
+        throw new LeaseLostException(sprintf(
+            'Task #%d was taken over by another run after this run missed its lease (see agent:run --timeout-seconds). This run\'s result was discarded.',
+            $taskUid,
+        ));
     }
 
     /**

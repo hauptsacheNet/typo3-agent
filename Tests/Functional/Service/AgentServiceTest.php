@@ -7,8 +7,10 @@ namespace Hn\Agent\Tests\Functional\Service;
 use Hn\Agent\Domain\AgentInstructionRepository;
 use Hn\Agent\Domain\AgentMessageRepository;
 use Hn\Agent\Domain\AgentTaskRepository;
+use Hn\Agent\Domain\LeaseLostException;
 use Hn\Agent\Domain\TaskEvent;
 use Hn\Agent\Domain\TaskStateMachine;
+use Hn\Agent\Domain\TaskStatus;
 use Hn\Agent\Service\AgentScratchStorage;
 use Hn\Agent\Service\AgentService;
 use Hn\Agent\Service\AttachmentService;
@@ -956,5 +958,80 @@ class AgentServiceTest extends FunctionalTestCase
             (new TaskStateMachine($repository))->trigger($taskUid, TaskEvent::End, $tokenOfSecondRun),
             'The second run must still be able to end its task',
         );
+    }
+
+    public function testTaskCreatedWithoutMessagesGetsItsConversationOnFirstRun(): void
+    {
+        // A task created in the List module or by an import: title and
+        // prompt only, no message rows.
+        $connection = $this->connectionPool->getConnectionForTable('tx_agent_task');
+        $connection->insert('tx_agent_task', [
+            'pid' => 0, 'title' => 'List module task', 'prompt' => 'Summarize the page tree', 'status' => 0,
+            'result' => '', 'cruser_id' => 1, 'crdate' => time(), 'tstamp' => time(), 'deleted' => 0, 'hidden' => 0,
+        ]);
+        $taskUid = (int)$connection->lastInsertId();
+
+        $sentToLlm = [];
+        $resourceFactory = GeneralUtility::makeInstance(ResourceFactory::class);
+        $agentService = $this->buildAgentServiceCapturing($sentToLlm, $resourceFactory);
+        $agentService->run($taskUid);
+
+        self::assertCount(1, $sentToLlm);
+        $roles = array_column($sentToLlm[0], 'role');
+        self::assertSame('system', $roles[0]);
+        $userContents = array_column(array_filter($sentToLlm[0], static fn(array $m): bool => $m['role'] === 'user'), 'content');
+        self::assertSame(['Summarize the page tree'], array_values($userContents), 'The task prompt must reach the model');
+        self::assertSame(2, (int)$this->getTask($taskUid)['status']);
+    }
+
+    public function testRunThatLostItsLeaseDoesNotReportCompletion(): void
+    {
+        $taskUid = $this->createTask('Lost lease test', 'Write a long text');
+        $repository = new AgentTaskRepository($this->connectionPool);
+
+        $agentService = $this->buildAgentServiceWithMock([
+            function () use ($taskUid, $repository): array {
+                // The task is reclaimed and claimed by another run while
+                // this run's LLM call is still open; then this call returns.
+                $this->ageLease($taskUid);
+                $repository->reclaimStaleInProgressTasks(300);
+                $repository->claim($taskUid);
+                return ['role' => 'assistant', 'content' => 'Done.'];
+            },
+        ]);
+
+        $this->expectException(LeaseLostException::class);
+        try {
+            $agentService->run($taskUid);
+        } finally {
+            $task = $this->getTask($taskUid);
+            self::assertSame(1, (int)$task['status'], 'The other run still holds the task');
+            self::assertSame('', (string)$task['result']);
+        }
+    }
+
+    public function testCancelledRunDoesNotWriteItsResult(): void
+    {
+        $taskUid = $this->createTask('Cancel test', 'Write a long text');
+        $repository = new AgentTaskRepository($this->connectionPool);
+
+        $agentService = $this->buildAgentServiceWithMock([
+            function () use ($taskUid, $repository): array {
+                // The user presses Stop while the LLM call is open; then the
+                // call fails, e.g. at the stream deadline.
+                $repository->casFromInProgress($taskUid, TaskStatus::Cancelled);
+                throw new \RuntimeException('The LLM response took longer than 600 seconds and was aborted.');
+            },
+        ]);
+
+        try {
+            $agentService->run($taskUid);
+            self::fail('The failing LLM call must surface as an exception');
+        } catch (\RuntimeException) {
+        }
+
+        $task = $this->getTask($taskUid);
+        self::assertSame(4, (int)$task['status']);
+        self::assertSame('', (string)$task['result'], 'A cancelled task keeps no error from the aborted run');
     }
 }

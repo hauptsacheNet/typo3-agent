@@ -295,23 +295,56 @@ XML;
 
     /**
      * Write the deny file into the base folder (created if missing), and
-     * rewrite it when its content differs, e.g. after a partial write.
+     * replace it when its content differs, e.g. after a partial write.
      *
-     * @throws \RuntimeException when the file cannot be written; the storage
-     *         must not be used without it
+     * The new content goes to a temporary file first and is only renamed
+     * over .htaccess once it is verified, so a failed write never leaves
+     * the folder with a broken rule.
+     *
+     * Where the folder lies inside the web root (classic installations), the
+     * file is mandatory: the storage must not be used without it. Outside
+     * the web root (Composer) it is a second line of defence only, and a
+     * failure to write it is ignored.
+     *
+     * @throws \RuntimeException when the folder is web-reachable and the file
+     *         cannot be written
      */
     public function ensureWebAccessDenied(): void
     {
         if ($this->isWebAccessDenied()) {
             return;
         }
+        if (!$this->writeDenyFile() && $this->isInsideWebRoot()) {
+            throw new \RuntimeException('Could not write the deny rule to ' . $this->getAbsoluteBasePath() . '.htaccess.');
+        }
+    }
+
+    private function writeDenyFile(): bool
+    {
         $absolute = $this->getAbsoluteBasePath();
         if (!is_dir($absolute)) {
             GeneralUtility::mkdir_deep($absolute);
         }
-        if (!GeneralUtility::writeFile($absolute . '.htaccess', self::DENY_ALL_HTACCESS) || !$this->isWebAccessDenied()) {
-            throw new \RuntimeException('Could not write the deny rule to ' . $absolute . '.htaccess.');
+        $temporary = $absolute . '.htaccess.' . bin2hex(random_bytes(4)) . '.tmp';
+        $written = @file_put_contents($temporary, self::DENY_ALL_HTACCESS) === strlen(self::DENY_ALL_HTACCESS)
+            && @file_get_contents($temporary) === self::DENY_ALL_HTACCESS
+            && @rename($temporary, $absolute . '.htaccess');
+        if (!$written) {
+            @unlink($temporary);
+            return false;
         }
+        GeneralUtility::fixPermissions($absolute . '.htaccess');
+        return $this->isWebAccessDenied();
+    }
+
+    /**
+     * True when the base folder sits below the public path, i.e. the web
+     * server could serve it (classic installations).
+     */
+    private function isInsideWebRoot(): bool
+    {
+        $public = rtrim(Environment::getPublicPath(), '/') . '/';
+        return str_starts_with($this->getAbsoluteBasePath(), $public);
     }
 
     private function ensureTaskFolder(ResourceStorage $storage, int $taskUid): Folder

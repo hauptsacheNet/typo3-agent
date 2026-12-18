@@ -90,11 +90,16 @@ Ended / Failed / Cancelled ──────────────►     │
   wrote for this run, so it never revives a cancelled or finished task, and
   a run that was reclaimed cannot keep the lease of the next claim alive.
   The run's final `saveResult()` and End/Fail transition carry the same
-  token, so a reclaimed run cannot end or fail the run that took over. A
-  failed heartbeat is only logged and does not abort the run. Because
-  keepalives count, a stalled response could hold the lease forever;
-  `LlmService` therefore aborts any single streamed response after
-  10 minutes (`$maxStreamSeconds`), which fails the task.
+  token, and `saveResult()` also requires `status = InProgress`: a reclaimed
+  run cannot end or fail the run that took over, and a cancelled run does
+  not write into the cancelled task. When its final transition is refused
+  and the task is not cancelled, the run throws `LeaseLostException`, so the
+  chat and `agent:run` report an error instead of "done". A failed heartbeat
+  is only logged and does not abort the run. Because keepalives count, a
+  stalled response could hold the lease forever; `LlmService::parseSseStream()`
+  therefore aborts a stream 10 minutes (`$maxStreamSeconds`) after it started
+  reading, which fails the task. It is a parser deadline, checked after each
+  read: connecting and waiting for the response headers come on top.
 - Between two heartbeats, up to 30 seconds plus the gap to the next chunk
   pass while streaming (the 60-second stream read timeout bounds the gap),
   plus the duration of the first tool call after the stream. The timeout of

@@ -33,11 +33,18 @@ and permissions survive the update if you follow these steps in this order.
    rejected after the update say so in their result ("would run in the Live
    workspace"); nothing is changed in Live.
 
-2. **Stop the agent before you update.** Disable the `agent:run` scheduler
-   task and wait until no task is *In Progress*, and keep it disabled until
-   step 5 is done. A run of the old version and one of the new version must
-   not work on the same task: the old version does not maintain the new
-   lease token.
+2. **Stop the agent before you update.** A run of the old version and one of
+   the new version must not work on the same task: the old version does not
+   maintain the new lease token. Until step 5 is done:
+   - disable the `agent:run` scheduler task and wait until no `agent:run`
+     process is left;
+   - lock the backend for editors (`vendor/bin/typo3 backend:lock`), so no
+     chat can start or continue a run;
+   - make sure no old run is still working, also not on a task that is
+     already *Cancelled*: a cancelled run only stops after its current step.
+     Restarting PHP-FPM or the web server ends all of them.
+
+   Unlock the backend again with `vendor/bin/typo3 backend:unlock`.
 
    Classic installations only: chat uploads in `var/agent-scratch/` lie
    inside the web root, and the folder is only protected once the upgrade
@@ -220,14 +227,24 @@ instructions.
   outage; a failed renewal is only logged. The renewal, the result and the
   final status are bound to the run that claimed the task (new column
   `tx_agent_task.lease_token`, added by the schema update), so a run that
-  was reclaimed can no longer end or fail the run that took over.
-- A single AI response is aborted after 10 minutes, and the task fails. Before,
-  a response that a provider or proxy kept open without sending content could
-  keep a task *In Progress* indefinitely.
+  was reclaimed can no longer end or fail the run that took over. Such a run
+  now reports an error ("taken over by another run") instead of claiming
+  that the task is done, and a run that was cancelled no longer writes an
+  error into the cancelled task.
+- The streaming of a single AI response is aborted after 10 minutes, and the
+  task fails. The limit counts from the start of the streamed answer; the
+  whole request can take somewhat longer. Before, a response that a provider
+  or proxy kept open without sending content could keep a task *In Progress*
+  indefinitely.
+- Tasks created in the List module or by an import now get their initial
+  conversation (system prompt, their prompt, page and record context) when
+  `agent:run` starts them. Before, their prompt did not reach the AI.
 - The agent scratch storage (`var/agent-scratch/`, chat uploads and tool
   output) now contains a `.htaccess` that denies web access; the upgrade
   wizard `agent_protectScratchStorage` writes it right at the update. In
-  classic installations this folder lies inside the web root. Deny access to
+  classic installations this folder lies inside the web root, and the storage
+  refuses to work if the file cannot be written; in Composer installations
+  the folder is outside the web root and the file is only a fallback. Deny access to
   it in the server configuration wherever the `.htaccess` has no effect: on
   Apache with `AllowOverride None` and on web servers other than Apache (see
   README).
