@@ -24,6 +24,8 @@ test.describe('Workspace changes drawer', () => {
 
     const drawer = agentModule.frame.locator('#workspace-drawer');
     await expect(drawer.locator('.hn-workspace-drawer__count')).toBeVisible({ timeout: 20000 });
+    // One record; the page group row ("/Home/") above it does not count.
+    await expect(drawer.locator('.hn-workspace-drawer__count-value')).toHaveText('1');
     await drawer.locator('summary').click();
     await expect(drawer.getByText('E2E workspace change').first()).toBeVisible();
     await shot('reopened-chat-workspace-changes');
