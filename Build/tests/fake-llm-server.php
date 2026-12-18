@@ -70,9 +70,103 @@ foreach ($messages as $index => $message) {
     }
 }
 
+// README screenshot scenarios (readme-screenshots.spec.ts) use natural
+// prompts because they are visible in the screenshots. Count the scenario's
+// own tool results after the prompt to know which step comes next.
+$readmeStepsDone = 0;
+foreach ($messages as $index => $message) {
+    if ($index > $lastUserIndex
+        && ($message['role'] ?? '') === 'tool'
+        && str_starts_with((string)($message['tool_call_id'] ?? ''), 'call_readme_')) {
+        $readmeStepsDone++;
+    }
+}
+// tt_content uids seeded by readme-screenshots-seed.php → shortened bodytext.
+$readmeShortTeasers = [
+    1 => '<p>For more than thirty years we have been developing packaging that protects your products and conserves resources. We use recycled and recyclable materials wherever possible.</p>',
+    2 => '<p>We measure your products and processes and design packaging that fits exactly. Prototypes are ready within a week, for small series and large volumes alike.</p>',
+    3 => '<p>From our three production sites we deliver to almost every country in Europe within 48 hours. For urgent orders we deliver on the next working day.</p>',
+];
+
 // Decide on the assistant turn.
 $toolCalls = null;
-if (str_contains($userText, 'E2E-TOOL') && !$hasToolResultAfterUser) {
+$text = null;
+if (str_contains($userText, 'Shorten the teaser texts on this page') && $readmeStepsDone < count($readmeShortTeasers)) {
+    $uid = $readmeStepsDone + 1;
+    $toolCalls = [[
+        'index' => 0,
+        'id' => 'call_readme_' . $uid,
+        'type' => 'function',
+        'function' => [
+            'name' => 'WriteTable',
+            'arguments' => json_encode([
+                'action' => 'update',
+                'table' => 'tt_content',
+                'uid' => $uid,
+                'data' => ['bodytext' => $readmeShortTeasers[$uid]],
+            ], JSON_UNESCAPED_SLASHES),
+        ],
+    ]];
+    if ($readmeStepsDone === 0) {
+        $text = 'I will shorten the three teaser texts on this page to two sentences each.';
+    }
+} elseif (str_contains($userText, 'Shorten the teaser texts on this page')) {
+    $text = "I shortened the teaser texts of all three content elements to two sentences each:\n\n"
+        . "- **Sustainable packaging for your products**: focus on experience and recycled materials\n"
+        . "- **Made to measure**: custom design and fast prototypes\n"
+        . "- **Fast delivery across Europe**: 48-hour delivery and express service\n\n"
+        . 'The changes are in your workspace. Review them in the workspace preview and publish them when you are happy.';
+} elseif (str_contains($userText, 'Create a text element from the attached flyer') && $readmeStepsDone === 0) {
+    // Read the attachment the composer uploaded; its uid is in the marker block.
+    preg_match('/sys_file:(\d+)/', $userText, $match);
+    $text = 'I will read the flyer first.';
+    $toolCalls = [[
+        'index' => 0,
+        'id' => 'call_readme_flyer_read',
+        'type' => 'function',
+        'function' => ['name' => 'ReadFile', 'arguments' => json_encode(['uid' => (int)($match[1] ?? 0)])],
+    ]];
+} elseif (str_contains($userText, 'Create a text element from the attached flyer') && $readmeStepsDone === 1) {
+    $toolCalls = [[
+        'index' => 0,
+        'id' => 'call_readme_flyer_write',
+        'type' => 'function',
+        'function' => [
+            'name' => 'WriteTable',
+            'arguments' => json_encode([
+                'action' => 'create',
+                'table' => 'tt_content',
+                'data' => [
+                    'pid' => 1,
+                    'CType' => 'text',
+                    'colPos' => 0,
+                    'header' => 'Open Day at our Hamburg plant',
+                    'bodytext' => '<p><strong>Saturday, 12 June 2027, 10 am to 4 pm</strong></p>'
+                        . '<p>See how our packaging is made: guided tours through production every hour, a materials lab for children and a talk on recycled fibre packaging at 2 pm.</p>'
+                        . '<p>Free entry, no registration needed. Werkstrasse 12, 21079 Hamburg.</p>',
+                ],
+                'position' => 'bottom',
+            ], JSON_UNESCAPED_SLASHES),
+        ],
+    ]];
+} elseif (str_contains($userText, 'Create a text element from the attached flyer')) {
+    $text = "I created the text element **Open Day at our Hamburg plant** at the end of the page. "
+        . "It contains the date, the programme and the address from the flyer.\n\n"
+        . 'The element is in your workspace. Check it in the workspace preview before you publish it.';
+} elseif (str_contains($userText, 'Suggest three headlines for this page')) {
+    $choice = [
+        'question' => 'Which headline should I use for the home page?',
+        'multiselect' => false,
+        'options' => [
+            ['label' => 'Packaging that protects your products and the planet', 'description' => 'Leads with the sustainability promise'],
+            ['label' => 'Made to measure, delivered in 48 hours', 'description' => 'Leads with service and speed'],
+            ['label' => 'Thirty years of sustainable packaging', 'description' => 'Leads with experience'],
+        ],
+    ];
+    $text = "Here are three headline variants for the home page. Pick one and I will put it in place.\n\n```agent-choices\n"
+        . json_encode($choice, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+        . "\n```";
+} elseif (str_contains($userText, 'E2E-TOOL') && !$hasToolResultAfterUser) {
     $toolCalls = [[
         'index' => 0,
         'id' => 'call_e2e_getpage',
@@ -182,6 +276,12 @@ $emit = static function (array $delta, ?string $finish = null) use ($id, $create
 };
 
 $emit(['role' => 'assistant']);
+if ($text !== null) {
+    // Split the text into a few chunks so streaming rendering is exercised.
+    foreach (mb_str_split($text, 24) as $chunk) {
+        $emit(['content' => $chunk]);
+    }
+}
 if ($toolCalls !== null) {
     // Split the tool call like real providers do: name first, then arguments.
     $emit(['tool_calls' => [[
@@ -194,11 +294,6 @@ if ($toolCalls !== null) {
         'index' => 0,
         'function' => ['arguments' => $toolCalls[0]['function']['arguments']],
     ]]]);
-} else {
-    // Split the text into a few chunks so streaming rendering is exercised.
-    foreach (str_split($text, 24) as $chunk) {
-        $emit(['content' => $chunk]);
-    }
 }
 $emit([], $finishReason);
 echo "data: [DONE]\n\n";

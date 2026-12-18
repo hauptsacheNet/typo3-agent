@@ -26,6 +26,7 @@
         "phpoffice/phpspreadsheet": "^3.10.8 || ^5.10",
         "phpoffice/phpword": "^1.4",
         "smalot/pdfparser": "^2.15",
+        "typo3/cms-filelist": "^13.4 || ^14.3",
         "typo3/testing-framework": "^9.2.0"
     },
     "suggest": {

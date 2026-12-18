@@ -22,6 +22,15 @@ class LlmService implements LoggerAwareInterface
      */
     public const DEFAULT_MODEL = 'anthropic/claude-haiku-5.5';
 
+    /**
+     * Upper bound for one streamed LLM response, from the first byte read to
+     * the end of the stream. The 60 s read timeout only catches a silent
+     * connection; a provider or proxy that keeps a stalled response open
+     * with keepalive comments would otherwise hold the task In Progress
+     * (its lease is renewed on every chunk) until the worker dies.
+     */
+    protected int $maxStreamSeconds = 600;
+
     public function __construct(
         private readonly RequestFactory $requestFactory,
         private readonly ExtensionConfiguration $extensionConfiguration,
@@ -61,9 +70,14 @@ class LlmService implements LoggerAwareInterface
      * with the same shape as chatCompletion().
      *
      * $onDelta signature: (string $deltaType, array $payload): void where
-     * $deltaType is one of 'content', 'tool_call', 'finish'.
+     * $deltaType is one of 'content', 'reasoning', 'tool_call', 'finish'.
+     *
+     * $onActivity is invoked for every chunk read from the stream, including
+     * chunks that carry no delta (SSE keepalive comments, reasoning_details
+     * only). It tells the caller that the connection is still alive.
      *
      * @param callable(string, array): void|null $onDelta
+     * @param callable(): void|null $onActivity
      * @return array Aggregated assistant message (role + content + tool_calls)
      * @throws \RuntimeException on HTTP or API errors
      */
@@ -71,6 +85,7 @@ class LlmService implements LoggerAwareInterface
         array $messages,
         array $tools = [],
         ?callable $onDelta = null,
+        ?callable $onActivity = null,
     ): array {
         $body = $this->buildRequestBody($messages, $tools, true);
         $response = $this->executeRequest($body, true);
@@ -78,6 +93,7 @@ class LlmService implements LoggerAwareInterface
         return $this->parseSseStream(
             $response->getBody(),
             $onDelta ?? static function (string $deltaType, array $payload): void {},
+            $onActivity,
         );
     }
 
@@ -195,9 +211,10 @@ class LlmService implements LoggerAwareInterface
      *
      * @param StreamInterface $body
      * @param callable(string $deltaType, array $payload): void $onDelta
+     * @param callable(): void|null $onActivity Invoked for every non-empty chunk read
      * @return array{role: string, content: string|null, tool_calls?: array}
      */
-    protected function parseSseStream(StreamInterface $body, callable $onDelta): array
+    protected function parseSseStream(StreamInterface $body, callable $onDelta, ?callable $onActivity = null): array
     {
         $buffer = '';
         $contentParts = [];
@@ -209,12 +226,22 @@ class LlmService implements LoggerAwareInterface
         $toolCalls = [];
         $finishReason = null;
         $done = false;
+        $deadline = microtime(true) + $this->maxStreamSeconds;
 
         while (!$done && !$body->eof()) {
             $chunk = $body->read(8192);
+            if (microtime(true) > $deadline) {
+                throw new \RuntimeException(sprintf(
+                    'The LLM response took longer than %d seconds and was aborted.',
+                    $this->maxStreamSeconds,
+                ));
+            }
             if ($chunk === '') {
                 // read() may return '' on a transient pause; loop again until eof()
                 continue;
+            }
+            if ($onActivity !== null) {
+                $onActivity();
             }
             $buffer .= $chunk;
 
@@ -425,7 +452,10 @@ class LlmService implements LoggerAwareInterface
         if ($effort === '' || $effort === 'off') {
             return;
         }
-        if (!in_array($effort, ['low', 'medium', 'high'], true)) {
+        // `none` is sent as a value: it disables reasoning, which OpenAI
+        // requires for tool calls through Chat Completions from GPT-5.4 on.
+        // `off` instead leaves the parameter out (provider default).
+        if (!in_array($effort, ['none', 'low', 'medium', 'high'], true)) {
             return;
         }
         if ($profile->reasoningStyle === ProviderProfile::REASONING_OBJECT) {

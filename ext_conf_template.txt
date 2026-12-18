@@ -13,11 +13,11 @@ systemPrompt = You are a helpful TYPO3 CMS assistant. You have access to tools t
 # cat=basic/agent/050; type=int+; label=Max Iterations: Safety limit for the agent loop
 maxIterations = 20
 
-# cat=basic/agent/060; type=options[off,low,medium,high]; label=Reasoning Effort: Stärke des Reasonings (off = deaktiviert). Wird im Format des Providers gesendet (OpenRouter: reasoning.effort, sonst reasoning_effort)
+# cat=basic/agent/060; type=options[off,none,low,medium,high]; label=Reasoning Effort: Strength of extended reasoning (off = no reasoning parameter is sent, the provider's or model's default applies; none = reasoning disabled, required by OpenAI for tool calls via Chat Completions from GPT-5.4 on). Sent in the provider's format (OpenRouter: reasoning.effort, otherwise reasoning_effort)
 reasoningEffort = medium
 
-# cat=basic/agent/070; type=boolean; label=Web Fetch: Serverseitiges web_fetch-Tool aktivieren (der Agent kann URLs direkt abrufen und lesen). Nur bei Providern wirksam, die es anbieten (aktuell openrouter.ai); bei anderen Providern wird die Einstellung ignoriert
+# cat=basic/agent/070; type=boolean; label=Web Fetch: Enable the provider's server-side web_fetch tool (the agent can retrieve and read URLs). Only effective for providers that offer it (currently openrouter.ai); ignored for other providers
 webFetch = 1
 
-# cat=basic/tools/080; type=string; label=pdfimages Binary Path: absoluter Pfad zu poppler-utils pdfimages (leer lassen, um Bildextraktion aus PDFs zu deaktivieren)
+# cat=basic/tools/080; type=string; label=pdfimages Binary Path: Absolute path to poppler-utils pdfimages (leave empty to disable extracting images from PDFs)
 pdfimagesPath =

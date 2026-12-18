@@ -165,6 +165,7 @@ class AgentTaskRepository
             ->update(self::TABLE)
             ->set('status', TaskStatus::Pending->value, true, ParameterType::INTEGER)
             ->set('tstamp', time(), true, ParameterType::INTEGER)
+            ->set('lease_token', '')
             ->where(
                 $qb->expr()->eq('status', $qb->createNamedParameter(TaskStatus::InProgress->value, ParameterType::INTEGER)),
                 $qb->expr()->lt('tstamp', $qb->createNamedParameter(time() - $staleAfterSeconds, ParameterType::INTEGER)),
@@ -175,24 +176,76 @@ class AgentTaskRepository
     }
 
     /**
+     * Lease heartbeat: bumps `tstamp` of a running task so that
+     * reclaimStaleInProgressTasks() does not mistake an active run for one
+     * whose PHP process died. CAS on `status = InProgress`: a task that was
+     * cancelled, ended or failed in the meantime is left untouched, so a
+     * heartbeat can never revive it.
+     *
+     * The update is also bound to the token that claim() handed out to this
+     * run. After a reclaim, a run that missed its deadline and comes back
+     * holds a stale token, so it cannot keep the lease of the run that
+     * claimed the task after it alive.
+     *
+     * Returns nothing on purpose: MySQL reports 0 affected rows when the
+     * value did not change (two heartbeats within the same second), so the
+     * row count says nothing about whether the task is still InProgress.
+     * Callers that need the status must read it.
+     */
+    public function refreshLease(int $taskUid, string $leaseToken): void
+    {
+        $qb = $this->connectionPool->getQueryBuilderForTable(self::TABLE);
+        $qb
+            ->update(self::TABLE)
+            ->set('tstamp', time(), true, ParameterType::INTEGER)
+            ->where(
+                $qb->expr()->eq('uid', $qb->createNamedParameter($taskUid, ParameterType::INTEGER)),
+                $qb->expr()->eq('status', $qb->createNamedParameter(TaskStatus::InProgress->value, ParameterType::INTEGER)),
+                $qb->expr()->eq('lease_token', $qb->createNamedParameter($leaseToken)),
+            )
+            ->executeStatement();
+    }
+
+    /**
+     * Renew the lease and confirm that this claim still holds the task. Inside
+     * a transaction, the update keeps the task row locked until the commit,
+     * so the claim cannot be taken over before the caller's writes are
+     * committed. (The affected-row count is not used: MySQL reports 0 when
+     * the timestamp did not change.)
+     */
+    public function confirmLease(int $taskUid, string $leaseToken): bool
+    {
+        $this->refreshLease($taskUid, $leaseToken);
+        $task = $this->findByUid($taskUid);
+        return $task !== false
+            && (int)$task['status'] === TaskStatus::InProgress->value
+            && (string)$task['lease_token'] === $leaseToken;
+    }
+
+    /**
      * Lease-Akquise: atomar von jedem inaktiven Status nach InProgress.
      * CAS-Prädikat `status != InProgress` verhindert, dass zwei Prozesse
-     * denselben Task gleichzeitig bearbeiten. Gibt true zurück, wenn die
-     * Lease vergeben wurde.
+     * denselben Task gleichzeitig bearbeiten.
+     *
+     * Returns the lease token of this claim, or null when another process
+     * holds the lease. The run passes the token to refreshLease(), which
+     * binds its heartbeat to this claim.
      */
-    public function claim(int $taskUid): bool
+    public function claim(int $taskUid): ?string
     {
+        $leaseToken = bin2hex(random_bytes(16));
         $qb = $this->connectionPool->getQueryBuilderForTable(self::TABLE);
         $affected = $qb
             ->update(self::TABLE)
             ->set('status', TaskStatus::InProgress->value, true, ParameterType::INTEGER)
             ->set('tstamp', time(), true, ParameterType::INTEGER)
+            ->set('lease_token', $leaseToken)
             ->where(
                 $qb->expr()->eq('uid', $qb->createNamedParameter($taskUid, ParameterType::INTEGER)),
                 $qb->expr()->neq('status', $qb->createNamedParameter(TaskStatus::InProgress->value, ParameterType::INTEGER)),
             )
             ->executeStatement();
-        return $affected > 0;
+        return $affected > 0 ? $leaseToken : null;
     }
 
     /**
@@ -228,14 +281,25 @@ class AgentTaskRepository
      * Assistant-Nachricht (bzw. eines Fehlertexts). Peer zu saveMessages,
      * keine Statusänderung — Aufrufer schreibt vor dem State-Machine-Trigger.
      */
-    public function saveResult(int $taskUid, string $result): void
+    /**
+     * With a lease token, the result is only written while that claim still
+     * holds the task and the task is still In Progress: a run that was
+     * reclaimed cannot overwrite the result of the run that claimed the task
+     * after it, and a run that the user cancelled does not write over it.
+     */
+    public function saveResult(int $taskUid, string $result, ?string $leaseToken = null): void
     {
+        $criteria = ['uid' => $taskUid];
+        if ($leaseToken !== null) {
+            $criteria['lease_token'] = $leaseToken;
+            $criteria['status'] = TaskStatus::InProgress->value;
+        }
         $this->connectionPool
             ->getConnectionForTable(self::TABLE)
             ->update(
                 self::TABLE,
                 ['result' => $result, 'tstamp' => time()],
-                ['uid' => $taskUid],
+                $criteria,
             );
     }
 

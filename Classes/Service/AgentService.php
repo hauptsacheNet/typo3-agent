@@ -7,6 +7,7 @@ namespace Hn\Agent\Service;
 use Hn\Agent\Domain\AgentInstructionRepository;
 use Hn\Agent\Domain\AgentMessageRepository;
 use Hn\Agent\Domain\AgentTaskRepository;
+use Hn\Agent\Domain\LeaseLostException;
 use Hn\Agent\Domain\TaskEvent;
 use Hn\Agent\Domain\TaskStateMachine;
 use Hn\Agent\Domain\TaskStatus;
@@ -27,6 +28,19 @@ use TYPO3\CMS\Core\Utility\GeneralUtility;
 class AgentService implements LoggerAwareInterface
 {
     use LoggerAwareTrait;
+
+    /**
+     * Minimum gap between two lease heartbeats sent while an LLM response is
+     * streaming (see heartbeat()). Well below the 300 s default of
+     * `agent:run --timeout-seconds`, and coarse enough that a response with
+     * hundreds of deltas costs only a handful of UPDATEs.
+     */
+    protected int $streamHeartbeatIntervalSeconds = 30;
+
+    private int $lastHeartbeatAt = 0;
+
+    /** Token of the current run's claim (AgentTaskRepository::claim()). */
+    private string $leaseToken = '';
 
     public function __construct(
         private readonly LlmService $llmService,
@@ -111,19 +125,52 @@ class AgentService implements LoggerAwareInterface
                 $fileUids,
             );
 
-            $claimed = $this->repository->claim($taskUid);
-            if (!$claimed) {
+            $leaseToken = $this->repository->claim($taskUid);
+            if ($leaseToken === null) {
                 throw new \RuntimeException('Task #' . $taskUid . ' could not be claimed (already in progress by another process?).');
             }
+            $this->leaseToken = $leaseToken;
         } else {
-            // Initial processing. Pending = newAction just created the task and the agent
-            // has never run; the initial conversation (system + synthetic GetPage/ReadTable
-            // + user) is already persisted.
+            // Initial processing. Pending = the agent has never run. Tasks
+            // created in the chat module already have their initial
+            // conversation (system + user + synthetic GetPage/ReadTable).
             $isFreshTask = (int)$task['status'] === TaskStatus::Pending->value;
 
-            $claimed = $this->repository->claim($taskUid);
-            if (!$claimed) {
+            $leaseToken = $this->repository->claim($taskUid);
+            if ($leaseToken === null) {
                 throw new \RuntimeException('Task #' . $taskUid . ' could not be claimed (already in progress by another process?).');
+            }
+            $this->leaseToken = $leaseToken;
+
+            // Tasks created in the List module or by an import only have a
+            // title and a prompt: build their conversation now. It is
+            // written in one transaction that first confirms this run's
+            // lease, so a failed build leaves no partial conversation, and
+            // a run that lost the task cannot add to its successor's.
+            if ($this->messageRepository->findByTask($taskUid) === []) {
+                try {
+                    $this->connectionPool->getConnectionForTable('tx_agent_message')->transactional(
+                        function () use ($taskUid, $pid, $task): void {
+                            if (!$this->repository->confirmLease($taskUid, $this->leaseToken)) {
+                                throw new LeaseLostException(sprintf(
+                                    'Task #%d was taken over by another run before its conversation was created.',
+                                    $taskUid,
+                                ));
+                            }
+                            $this->persistInitialMessages(
+                                $taskUid,
+                                $pid,
+                                (string)($task['context_table'] ?? ''),
+                                (int)($task['context_uid'] ?? 0),
+                                (string)($task['prompt'] ?? ''),
+                            );
+                        },
+                    );
+                } catch (\Throwable $e) {
+                    $this->repository->saveResult($taskUid, 'Error: ' . $e->getMessage(), $this->leaseToken);
+                    $this->stateMachine->trigger($taskUid, TaskEvent::Fail, $this->leaseToken);
+                    throw $e;
+                }
             }
 
             if ($isFreshTask && $progress !== null) {
@@ -153,11 +200,21 @@ class AgentService implements LoggerAwareInterface
             $reachedLimit = false;
 
             for ($iteration = 0; $iteration < $maxIterations; $iteration++) {
+                $this->heartbeat($taskUid);
+
                 // Cooperative cancellation point. The cancel endpoint flips
                 // status from InProgress to Cancelled via TaskStateMachine;
-                // we see that on the next iteration and bail.
+                // we see that on the next iteration and bail. A task that
+                // was reclaimed, or claimed by another run meanwhile, is not
+                // this run's anymore: assertRunStillOwnsTask() reports that.
                 $current = $this->repository->findByUid($taskUid);
-                if ($current === false || (int)$current['status'] !== TaskStatus::InProgress->value) {
+                if ($current === false) {
+                    return [];
+                }
+                if ((int)$current['status'] !== TaskStatus::InProgress->value
+                    || (string)($current['lease_token'] ?? '') !== $this->leaseToken
+                ) {
+                    $this->assertRunStillOwnsTask($taskUid);
                     return $this->messageRepository->findByTask($taskUid);
                 }
 
@@ -165,21 +222,26 @@ class AgentService implements LoggerAwareInterface
                     $progress('llm_start', []);
                 }
 
-                $onDelta = $progress === null
-                    ? null
-                    : static function (string $deltaType, array $payload) use ($progress): void {
-                        if ($deltaType === 'content') {
-                            $progress('content_delta', ['text' => $payload['text'] ?? '']);
-                            return;
-                        }
-                        if ($deltaType === 'reasoning') {
-                            $progress('reasoning_delta', ['text' => $payload['text'] ?? '']);
-                            return;
-                        }
-                        if ($deltaType === 'tool_call') {
-                            $progress('tool_call_delta', $payload);
-                        }
-                    };
+                // Every chunk the stream delivers, keepalive comments
+                // included, renews the lease, also without a progress
+                // listener (CLI), so a long LLM response is not mistaken
+                // for a dead run (see heartbeat()).
+                $onActivity = function () use ($taskUid): void {
+                    $this->heartbeat($taskUid, throttled: true);
+                };
+                $onDelta = $progress === null ? null : function (string $deltaType, array $payload) use ($progress): void {
+                    if ($deltaType === 'content') {
+                        $progress('content_delta', ['text' => $payload['text'] ?? '']);
+                        return;
+                    }
+                    if ($deltaType === 'reasoning') {
+                        $progress('reasoning_delta', ['text' => $payload['text'] ?? '']);
+                        return;
+                    }
+                    if ($deltaType === 'tool_call') {
+                        $progress('tool_call_delta', $payload);
+                    }
+                };
 
                 $messages = $this->messageRepository->findByTask($taskUid);
                 $llmPayload = $this->llmSerializer->serialize($messages);
@@ -188,6 +250,7 @@ class AgentService implements LoggerAwareInterface
                     $llmPayload,
                     $tools,
                     $onDelta,
+                    $onActivity,
                 );
 
                 $this->messageRepository->append($taskUid, $pid, $assistantMessage);
@@ -222,6 +285,8 @@ class AgentService implements LoggerAwareInterface
                         $toolArguments,
                         $taskUid,
                     );
+
+                    $this->heartbeat($taskUid);
 
                     $change = $this->changeTracker->track($taskUid, $toolResult['text']);
                     if ($change !== null && $progress !== null) {
@@ -264,14 +329,86 @@ class AgentService implements LoggerAwareInterface
                 $result = '[Agent stopped: reached maximum of ' . $maxIterations . ' iterations]'
                     . ($result !== '' ? "\n\n" . $result : '');
             }
-            $this->repository->saveResult($taskUid, $result);
-            $this->stateMachine->trigger($taskUid, $reachedLimit ? TaskEvent::Fail : TaskEvent::End);
+            // Bound to this run's claim: if the task was reclaimed and
+            // claimed again meanwhile, the result belongs to that run.
+            $this->repository->saveResult($taskUid, $result, $this->leaseToken);
+            if (!$this->stateMachine->trigger($taskUid, $reachedLimit ? TaskEvent::Fail : TaskEvent::End, $this->leaseToken)) {
+                $this->assertRunStillOwnsTask($taskUid);
+            }
 
             return $finalMessages;
         } catch (\Throwable $e) {
-            $this->repository->saveResult($taskUid, 'Error: ' . $e->getMessage());
-            $this->stateMachine->trigger($taskUid, TaskEvent::Fail);
+            $this->repository->saveResult($taskUid, 'Error: ' . $e->getMessage(), $this->leaseToken);
+            $this->stateMachine->trigger($taskUid, TaskEvent::Fail, $this->leaseToken);
             throw $e;
+        }
+    }
+
+    /**
+     * Called when the final transition of a run was refused. A cancel by the
+     * user is a regular outcome. Otherwise the task was reclaimed and claimed
+     * by another run, which now owns its result and status; the caller must
+     * learn that instead of reporting this run as completed.
+     *
+     * @throws LeaseLostException
+     */
+    private function assertRunStillOwnsTask(int $taskUid): void
+    {
+        $task = $this->repository->findByUid($taskUid);
+        if ($task !== false
+            && (int)$task['status'] === TaskStatus::Cancelled->value
+            && (string)($task['lease_token'] ?? '') === $this->leaseToken
+        ) {
+            return;
+        }
+        throw new LeaseLostException(sprintf(
+            'Task #%d was taken over by another run after this run missed its lease (see agent:run --timeout-seconds). This run\'s result was discarded.',
+            $taskUid,
+        ));
+    }
+
+    /**
+     * Renew the task's lease so that `agent:run` (reclaimStaleInProgressTasks)
+     * does not reset a run that is still alive to Pending and start a second,
+     * concurrent run of the same task.
+     *
+     * Called at the start of every loop iteration, after every tool call and,
+     * throttled to $streamHeartbeatIntervalSeconds, for every chunk of the LLM
+     * stream. The UPDATE is a CAS on `status = InProgress` and on this run's
+     * lease token, so a heartbeat never revives a task that was cancelled or
+     * finished meanwhile, nor renews the lease of a later claim.
+     *
+     * What still lets the lease expire (the stale timeout must stay above):
+     *   - a single tool call that runs longer than the timeout, because
+     *     tools execute synchronously without a heartbeat in between;
+     *   - while streaming, up to $streamHeartbeatIntervalSeconds plus the
+     *     gap to the next chunk pass between two heartbeats; the stream read
+     *     timeout (60 s, LlmService::executeRequest) bounds that gap.
+     * If the lease does expire and another process claims the task, this
+     * run does not stop: the status is InProgress either way. Its heartbeats
+     * no longer match the token, though.
+     *
+     * A failed heartbeat is only logged. The lease is a safeguard against
+     * dead runs; losing one renewal must not abort a run that may already
+     * have changed records, before those changes are tracked.
+     */
+    private function heartbeat(int $taskUid, bool $throttled = false): void
+    {
+        $now = time();
+        if ($throttled && $now - $this->lastHeartbeatAt < $this->streamHeartbeatIntervalSeconds) {
+            return;
+        }
+        // Set before the write, so a failing write is retried at the same
+        // throttled pace instead of on every chunk.
+        $this->lastHeartbeatAt = $now;
+        try {
+            $this->repository->refreshLease($taskUid, $this->leaseToken);
+        } catch (\Throwable $e) {
+            $this->logger?->warning('Could not renew the lease of task #{task}: {message}', [
+                'task' => $taskUid,
+                'message' => $e->getMessage(),
+                'exception' => $e,
+            ]);
         }
     }
 
@@ -329,7 +466,7 @@ class AgentService implements LoggerAwareInterface
                     'tool_name' => 'GetPage',
                     'content' => $pageContext,
                 ];
-                $loadedParts[] = 'Seite #' . $pid;
+                $loadedParts[] = 'page #' . $pid;
             }
         }
 
@@ -359,7 +496,7 @@ class AgentService implements LoggerAwareInterface
         if ($toolCalls !== []) {
             $this->messageRepository->append($taskUid, $pid, [
                 'role' => 'assistant',
-                'content' => 'Ich lade zuerst den aktuellen Arbeitskontext: ' . implode(', ', $loadedParts) . '.',
+                'content' => 'Loading the current context first: ' . implode(', ', $loadedParts) . '.',
                 'tool_calls' => $toolCalls,
             ]);
             foreach ($toolResults as $toolResult) {
@@ -688,9 +825,10 @@ class AgentService implements LoggerAwareInterface
      */
     private function rejectTask(int $taskUid, string $reason): never
     {
-        if ($this->repository->claim($taskUid)) {
-            $this->repository->saveResult($taskUid, 'Error: ' . $reason);
-            $this->stateMachine->trigger($taskUid, TaskEvent::Fail);
+        $leaseToken = $this->repository->claim($taskUid);
+        if ($leaseToken !== null) {
+            $this->repository->saveResult($taskUid, 'Error: ' . $reason, $leaseToken);
+            $this->stateMachine->trigger($taskUid, TaskEvent::Fail, $leaseToken);
         }
         throw new \RuntimeException($reason);
     }

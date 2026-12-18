@@ -17,9 +17,16 @@ use TYPO3\CMS\Core\Utility\GeneralUtility;
 use TYPO3\CMS\Core\Utility\PathUtility;
 
 /**
- * Non-public FAL storage for agent-generated binary tool outputs
- * (ReadFile-style ImageContent, screenshots, etc.). Lives outside
- * public/ under var/agent-scratch/ so nothing here is ever web-reachable.
+ * Non-public FAL storage for chat uploads and agent-generated binary tool
+ * outputs (ReadFile-style ImageContent, screenshots, etc.), in
+ * var/agent-scratch/ below the project path.
+ *
+ * In Composer installations that folder is outside public/ and cannot be
+ * reached over HTTP. In classic installations the project path is the web
+ * root, so the folder is inside it, and `is_public = 0` only stops FAL from
+ * generating URLs; it does not block direct requests. The base folder
+ * therefore gets a deny-all .htaccess (Apache). Other web servers need an
+ * equivalent rule for var/agent-scratch/ (see README).
  *
  * Files are content-addressed (sha256) per task subfolder — repeated
  * tool outputs with identical bytes reuse the existing sys_file via a
@@ -32,6 +39,23 @@ class AgentScratchStorage
 {
     private const STORAGE_NAME = 'Agent Scratch';
     private const BASE_PATH = 'var/agent-scratch/';
+
+    /**
+     * Written into the base folder. Matters in classic installations, where
+     * var/agent-scratch/ lies inside the web root (see class comment).
+     */
+    private const DENY_ALL_HTACCESS = <<<'HTACCESS'
+        # Written by EXT:agent. Chat uploads and tool output must never be
+        # served directly; the backend reads them through FAL.
+        <IfModule mod_authz_core.c>
+            Require all denied
+        </IfModule>
+        <IfModule !mod_authz_core.c>
+            Order allow,deny
+            Deny from all
+        </IfModule>
+
+        HTACCESS;
 
     private ?ResourceStorage $storage = null;
     private ?int $cachedStorageUid = null;
@@ -218,8 +242,10 @@ XML;
                 // is_browsable MUST be 1 — ResourceStorage::checkFolderActionPermission()
                 // treats it as a storage capability and blocks *all* folder reads
                 // (hasFolderInFolder, getFolderInFolder, addFile) when it's 0,
-                // regardless of setEvaluatePermissions(). is_public=0 already
-                // guarantees files are not web-reachable.
+                // regardless of setEvaluatePermissions(). is_public=0 only stops
+                // FAL from generating public URLs; it does not block direct HTTP
+                // requests. Web access is denied by the folder's location
+                // (Composer) or its .htaccess (see class comment).
                 'is_browsable' => 1,
                 'is_public' => 0,
                 'is_writable' => 1,
@@ -252,6 +278,73 @@ XML;
         if (!is_dir($absolute)) {
             GeneralUtility::mkdir_deep($absolute);
         }
+        // Checked on every use, so installations whose folder predates the
+        // file get it as well (the upgrade wizard agent_protectScratchStorage
+        // writes it right at the update).
+        $this->ensureWebAccessDenied();
+    }
+
+    /**
+     * Whether the base folder holds the deny file with the expected content.
+     */
+    public function isWebAccessDenied(): bool
+    {
+        $file = $this->getAbsoluteBasePath() . '.htaccess';
+        return is_file($file) && file_get_contents($file) === self::DENY_ALL_HTACCESS;
+    }
+
+    /**
+     * Write the deny file into the base folder (created if missing), and
+     * replace it when its content differs, e.g. after a partial write.
+     *
+     * The new content goes to a temporary file first and is only renamed
+     * over .htaccess once it is verified, so a failed write never leaves
+     * the folder with a broken rule.
+     *
+     * Where the folder lies inside the web root (classic installations), the
+     * file is mandatory: the storage must not be used without it. Outside
+     * the web root (Composer) it is a second line of defence only, and a
+     * failure to write it is ignored.
+     *
+     * @throws \RuntimeException when the folder is web-reachable and the file
+     *         cannot be written
+     */
+    public function ensureWebAccessDenied(): void
+    {
+        if ($this->isWebAccessDenied()) {
+            return;
+        }
+        if (!$this->writeDenyFile() && $this->isInsideWebRoot()) {
+            throw new \RuntimeException('Could not write the deny rule to ' . $this->getAbsoluteBasePath() . '.htaccess.');
+        }
+    }
+
+    private function writeDenyFile(): bool
+    {
+        $absolute = $this->getAbsoluteBasePath();
+        if (!is_dir($absolute)) {
+            GeneralUtility::mkdir_deep($absolute);
+        }
+        $temporary = $absolute . '.htaccess.' . bin2hex(random_bytes(4)) . '.tmp';
+        $written = @file_put_contents($temporary, self::DENY_ALL_HTACCESS) === strlen(self::DENY_ALL_HTACCESS)
+            && @file_get_contents($temporary) === self::DENY_ALL_HTACCESS
+            && @rename($temporary, $absolute . '.htaccess');
+        if (!$written) {
+            @unlink($temporary);
+            return false;
+        }
+        GeneralUtility::fixPermissions($absolute . '.htaccess');
+        return $this->isWebAccessDenied();
+    }
+
+    /**
+     * True when the base folder sits below the public path, i.e. the web
+     * server could serve it (classic installations).
+     */
+    private function isInsideWebRoot(): bool
+    {
+        $public = rtrim(Environment::getPublicPath(), '/') . '/';
+        return str_starts_with($this->getAbsoluteBasePath(), $public);
     }
 
     private function ensureTaskFolder(ResourceStorage $storage, int $taskUid): Folder

@@ -72,6 +72,7 @@ let ChatElement = class extends LitElement {
     };
     this.toolCallsGroupIds = /* @__PURE__ */ new WeakMap();
     this.reasoningGroupIds = /* @__PURE__ */ new WeakMap();
+    this.toolCallIds = /* @__PURE__ */ new WeakMap();
   }
   // No Shadow DOM — use TYPO3 backend Bootstrap CSS
   createRenderRoot() {
@@ -300,7 +301,17 @@ let ChatElement = class extends LitElement {
             </div>
         `;
   }
+  /** Unique per tool call, so toggling one call does not toggle the others. */
+  getToolCallId(tc) {
+    let id = this.toolCallIds.get(tc);
+    if (!id) {
+      id = `tc-${crypto.randomUUID()}`;
+      this.toolCallIds.set(tc, id);
+    }
+    return id;
+  }
   renderToolCall(tc) {
+    const collapseId = this.getToolCallId(tc);
     const hasResult = tc.result !== void 0;
     const resultText = hasResult ? this.contentText(tc.result) : "";
     const resultMedia = hasResult ? this.contentMedia(tc.result) : [];
@@ -310,7 +321,7 @@ let ChatElement = class extends LitElement {
 
                     <div class="panel-heading-row">
                         <button class="panel-button collapsed" type="button" data-bs-toggle="collapse"
-                                data-bs-target="#panel-record-collapsed-auto6a3bd0d254d40" aria-expanded="false">
+                                data-bs-target="#${collapseId}" aria-expanded="false" aria-controls="${collapseId}">
                             <div class="panel-title">${tc.function?.name ?? "unknown"}</div>
                             <span class="caret"></span>
                         </button>
@@ -318,7 +329,7 @@ let ChatElement = class extends LitElement {
                     </div>
 
                 </div>
-                <div class="panel-collapse collapse" id="panel-record-collapsed-auto6a3bd0d254d40" style="">
+                <div class="panel-collapse collapse" id="${collapseId}">
                     <div class="panel-body">
                         <strong>Args</strong><br/>
                         <code>${tc.function?.arguments ?? ""}</code>
