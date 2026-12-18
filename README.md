@@ -360,7 +360,22 @@ Files take two steps before they appear on the website:
 
 1. **Chat uploads go into the agent's own storage.** Files you attach in the chat, and images the agent extracts from documents, are stored in a separate, non-public file storage called **Agent Scratch** in `var/agent-scratch/`: your uploads in `user_{backend user uid}/`, files created during a task in `task_{task uid}/`. The extension creates the storage on first use; you do not need to set anything up.
 
-   In Composer installations this folder is outside the web root, so nothing in it can be reached from the website. In classic installations (TER package) it lies inside the web root. The extension writes a `.htaccess` into `var/agent-scratch/` that denies all access, which covers Apache when `AllowOverride` allows it. Wherever that file has no effect, deny access to `/var/agent-scratch/` in the server configuration: on Apache with `AllowOverride None` (e.g. `<Directory "/path/to/site/var/agent-scratch"> Require all denied </Directory>`), on nginx (e.g. `location ^~ /var/agent-scratch/ { deny all; }`) and on other web servers.
+   In Composer installations this folder is outside the web root, so nothing in it can be reached from the website. In classic installations (TER package) it lies inside the web root. The extension writes a `.htaccess` into `var/agent-scratch/` that denies all access, which covers Apache when `AllowOverride` allows it. Wherever that file has no effect (Apache with `AllowOverride None`, nginx, other web servers), deny access to `var/agent-scratch/` in the server configuration. For Apache, with the real path of your site:
+
+   ```apache
+   <Directory "/path/to/site/var/agent-scratch">
+       Require all denied
+   </Directory>
+   ```
+
+   For nginx:
+
+   ```nginx
+   location ^~ /var/agent-scratch/ {
+       deny all;
+   }
+   ```
+
 2. **Files used in content are copied into the regular file storage.** As soon as the agent references such a file in a record, for example as the image of a content element, the file is copied into a public folder. Without further instructions this is the backend user's **default upload folder** (usually `fileadmin/user_upload/`, configurable with the user TSconfig option `options.defaultUploadFolder`). You can also name a folder in the prompt, e.g. *"put the images into fileadmin/news/2026/"*; missing folders are created.
 
 Files in the public folder are not workspace-versioned (TYPO3 does not version files), but the record that references them is. Until you publish the workspace, the file is in `fileadmin/` but not shown on any page.

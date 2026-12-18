@@ -39,6 +39,13 @@ and permissions survive the update if you follow these steps in this order.
    not work on the same task: the old version does not maintain the new
    lease token.
 
+   Classic installations only: chat uploads in `var/agent-scratch/` lie
+   inside the web root, and the folder is only protected once the upgrade
+   wizard `agent_protectScratchStorage` ran in step 5. Before you update,
+   either deny access to `var/agent-scratch/` in the server configuration
+   (see "Files: uploads and where they end up" in the README), or keep the
+   site unreachable until step 5 is done.
+
 3. **Update the extension.**
    - Composer: raise the version constraint, a plain `composer update` keeps a
      constraint like `^0.0.3` on 0.0.x. The parser libraries are no longer
