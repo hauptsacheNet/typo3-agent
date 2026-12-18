@@ -219,28 +219,40 @@ class AgentScratchStorage
             $pathType = 'absolute';
         }
 
-        // createLocalStorage() also flushes the repository's storage cache,
-        // which findAll() above has just filled; without that, findByUid()
-        // would not see the new record in this request.
-        $uid = $this->storageRepository->createLocalStorage(
-            self::STORAGE_NAME,
-            $basePath,
-            $pathType,
-            'Non-public storage for agent tool outputs (var/agent-scratch/).',
-        );
         // createLocalStorage() creates a public storage with metadata
-        // extraction. is_browsable stays 1: ResourceStorage::checkFolderActionPermission()
-        // treats it as a storage capability and blocks *all* folder reads
-        // (hasFolderInFolder, getFolderInFolder, addFile) when it's 0,
-        // regardless of setEvaluatePermissions(). is_public=0 only stops FAL
-        // from generating public URLs; it does not block direct HTTP requests.
-        // Web access is denied by the folder's location (Composer) or its
-        // .htaccess (see class comment).
-        $this->connectionPool->getConnectionForTable('sys_file_storage')->update(
-            'sys_file_storage',
-            ['is_public' => 0, 'auto_extract_metadata' => 0],
-            ['uid' => $uid],
-        );
+        // extraction, and the update below restricts it. Both run in one
+        // transaction: other requests find the record by name and never
+        // correct its flags, so they must not see it before it is restricted,
+        // and a failed update must not leave a public record behind.
+        $connection = $this->connectionPool->getConnectionForTable('sys_file_storage');
+        $connection->beginTransaction();
+        try {
+            // createLocalStorage() also flushes the repository's storage cache,
+            // which findAll() above has just filled; without that, findByUid()
+            // would not see the new record in this request.
+            $uid = $this->storageRepository->createLocalStorage(
+                self::STORAGE_NAME,
+                $basePath,
+                $pathType,
+                'Non-public storage for agent tool outputs (var/agent-scratch/).',
+            );
+            // is_browsable stays 1: ResourceStorage::checkFolderActionPermission()
+            // treats it as a storage capability and blocks *all* folder reads
+            // (hasFolderInFolder, getFolderInFolder, addFile) when it's 0,
+            // regardless of setEvaluatePermissions(). is_public=0 only stops FAL
+            // from generating public URLs; it does not block direct HTTP requests.
+            // Web access is denied by the folder's location (Composer) or its
+            // .htaccess (see class comment).
+            $connection->update(
+                'sys_file_storage',
+                ['is_public' => 0, 'auto_extract_metadata' => 0],
+                ['uid' => $uid],
+            );
+            $connection->commit();
+        } catch (\Throwable $exception) {
+            $connection->rollBack();
+            throw $exception;
+        }
         return $uid;
     }
 

@@ -86,6 +86,11 @@ class AgentScratchStorageTest extends FunctionalTestCase
         $this->createScratchStorage()->ensureUploadIdentifierForUser(2);
 
         self::assertSame(['Agent Scratch', 'fileadmin'], array_keys($this->storageRows()));
+        // storageRows() keys by name, which would merge duplicates.
+        $scratchRows = GeneralUtility::makeInstance(ConnectionPool::class)
+            ->getConnectionForTable('sys_file_storage')
+            ->count('uid', 'sys_file_storage', ['name' => 'Agent Scratch', 'deleted' => 0]);
+        self::assertSame(1, $scratchRows);
     }
 
     private function createScratchStorage(): AgentScratchStorage
