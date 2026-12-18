@@ -48,8 +48,12 @@ test.describe('Agent Prompt Card', () => {
     await expect(textarea).toBeHidden();
     await shot('collapsed-after-reload');
 
-    // The records (list) module shares the same state.
-    await page.goto(`${config.baseUrl}/typo3/module/content/records?id=1`);
+    // The records (list) module shares the same state. Opened through the
+    // module menu, which keeps page 1: TYPO3 14 calls it "records"
+    // (/module/content/records), TYPO3 13 "web_list" (/module/web/list), and
+    // neither version resolves the other's path.
+    await page.locator('[data-modulemenu-identifier="records"], [data-modulemenu-identifier="web_list"]').click();
+    await page.waitForURL(/\/module\/(content\/records|web\/list)/);
     await page.waitForLoadState('networkidle');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 
