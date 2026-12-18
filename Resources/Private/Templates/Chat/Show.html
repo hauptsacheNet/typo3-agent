@@ -39,6 +39,14 @@
             </summary>
             <div class="hn-workspace-drawer__body">
                 <div id="workspace-panel">
+                    <f:comment>The filters of the Workspaces module, which Core's backend.js
+                        reads when it starts; in TYPO3 14 it fails without them and
+                        never loads the list. Their values mean "no filter".</f:comment>
+                    <form id="workspace-settings-form" hidden aria-hidden="true">
+                        <select name="depth"><option value="999" selected></option></select>
+                        <select name="languages"><option value="all" selected></option></select>
+                        <select name="stages"><option value="-99" selected></option></select>
+                    </form>
                     <div id="workspace-content-wrapper" data-task-uid="{task.uid}">
                         <div class="row workspace-actions multi-record-selection-actions-wrapper gx-0 hidden">
                             <div class="col-auto">
