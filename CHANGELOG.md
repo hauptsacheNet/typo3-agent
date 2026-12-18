@@ -48,10 +48,12 @@ and permissions survive the update if you follow these steps in this order.
 
    Classic installations only: chat uploads in `var/agent-scratch/` lie
    inside the web root, and the folder is only protected once the upgrade
-   wizard `agent_protectScratchStorage` ran in step 5. Before you update,
-   either deny access to `var/agent-scratch/` in the server configuration
-   (see "Files: uploads and where they end up" in the README), or keep the
-   site unreachable until step 5 is done.
+   wizard `agent_protectScratchStorage` ran in step 5. The wizard writes a
+   `.htaccess`, which nginx and Apache with `AllowOverride None` ignore. On
+   those servers, deny access to `var/agent-scratch/` in the server
+   configuration before you update (see "Files: uploads and where they end
+   up" in the README). On Apache with `.htaccess` support, either do the same
+   or keep the site unreachable until step 5 is done.
 
 3. **Update the extension.**
    - Composer: raise the version constraint, a plain `composer update` keeps a
@@ -229,8 +231,9 @@ instructions.
   `tx_agent_task.lease_token`, added by the schema update), so a run that
   was reclaimed can no longer end or fail the run that took over. Such a run
   now reports an error ("taken over by another run") instead of claiming
-  that the task is done, and a run that was cancelled no longer writes an
-  error into the cancelled task.
+  that the task is done, also when it notices the takeover only at the start
+  of its next step, and a run that was cancelled no longer writes an error
+  into the cancelled task.
 - The streaming of a single AI response is aborted after 10 minutes, and the
   task fails. The limit counts from the start of the streamed answer; the
   whole request can take somewhat longer. Before, a response that a provider
@@ -238,7 +241,9 @@ instructions.
   indefinitely.
 - Tasks created in the List module or by an import now get their initial
   conversation (system prompt, their prompt, page and record context) when
-  `agent:run` starts them. Before, their prompt did not reach the AI.
+  `agent:run` starts them. Before, their prompt did not reach the AI. The
+  conversation is written in one transaction: if that fails, nothing is
+  kept, and a retry with `agent:run --task` builds it again.
 - The agent scratch storage (`var/agent-scratch/`, chat uploads and tool
   output) now contains a `.htaccess` that denies web access; the upgrade
   wizard `agent_protectScratchStorage` writes it right at the update. In

@@ -163,6 +163,7 @@ class AgentServiceTest extends FunctionalTestCase
         array $responses,
         ?ResourceFactory $resourceFactory = null,
         ?AgentTaskRepository $taskRepository = null,
+        ?AgentMessageRepository $messageRepository = null,
     ): AgentService {
         $callIndex = 0;
         $llmStub = $this->createStub(LlmService::class);
@@ -187,7 +188,7 @@ class AgentServiceTest extends FunctionalTestCase
             GeneralUtility::makeInstance(ExtensionConfiguration::class),
             $this->connectionPool,
             $taskRepository ?? new AgentTaskRepository($this->connectionPool),
-            $this->messageRepository,
+            $messageRepository ?? $this->messageRepository,
             new TaskStateMachine(new AgentTaskRepository($this->connectionPool)),
             $attachmentService,
             $serializer,
@@ -1033,5 +1034,108 @@ class AgentServiceTest extends FunctionalTestCase
         $task = $this->getTask($taskUid);
         self::assertSame(4, (int)$task['status']);
         self::assertSame('', (string)$task['result'], 'A cancelled task keeps no error from the aborted run');
+    }
+
+    private function insertTaskWithoutMessages(string $prompt): int
+    {
+        $connection = $this->connectionPool->getConnectionForTable('tx_agent_task');
+        $connection->insert('tx_agent_task', [
+            'pid' => 0, 'title' => 'List module task', 'prompt' => $prompt, 'status' => 0,
+            'result' => '', 'cruser_id' => 1, 'crdate' => time(), 'tstamp' => time(), 'deleted' => 0, 'hidden' => 0,
+        ]);
+        return (int)$connection->lastInsertId();
+    }
+
+    public function testFailedInitializationLeavesNoPartialConversation(): void
+    {
+        $taskUid = $this->insertTaskWithoutMessages('Summarize the page tree');
+
+        // The insert of the user prompt fails after the system prompt was
+        // written.
+        $failingMessages = new class ($this->connectionPool) extends AgentMessageRepository {
+            private int $appends = 0;
+            public function append(int $taskUid, int $pid, array $message, array $attachmentFileUids = []): int
+            {
+                if (++$this->appends === 2) {
+                    throw new \RuntimeException('Database went away');
+                }
+                return parent::append($taskUid, $pid, $message, $attachmentFileUids);
+            }
+        };
+        try {
+            $this->buildAgentServiceWithMock([], null, null, $failingMessages)->run($taskUid);
+            self::fail('The failed insert must surface');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Database went away', $e->getMessage());
+        }
+        self::assertSame([], $this->messageRepository->findByTask($taskUid), 'The system prompt must be rolled back');
+        self::assertSame(3, (int)$this->getTask($taskUid)['status']);
+
+        // The documented retry (agent:run --task) builds the full conversation.
+        $sentToLlm = [];
+        $this->buildAgentServiceCapturing($sentToLlm, GeneralUtility::makeInstance(ResourceFactory::class))->run($taskUid);
+        $userContents = array_column(array_filter($sentToLlm[0], static fn(array $m): bool => $m['role'] === 'user'), 'content');
+        self::assertSame(['Summarize the page tree'], array_values($userContents));
+    }
+
+    public function testRunThatLostTheTaskBeforeInitializationWritesNoConversation(): void
+    {
+        $taskUid = $this->insertTaskWithoutMessages('Summarize the page tree');
+
+        // Right after this run's claim, the task is reclaimed and claimed by
+        // another run.
+        $takeover = function (int $uid): void {
+            $this->ageLease($uid);
+            $repository = new AgentTaskRepository($this->connectionPool);
+            $repository->reclaimStaleInProgressTasks(300);
+            $repository->claim($uid);
+        };
+        $repository = new class ($this->connectionPool, $takeover) extends AgentTaskRepository {
+            public function __construct(ConnectionPool $connectionPool, private readonly \Closure $takeover)
+            {
+                parent::__construct($connectionPool);
+            }
+            public function claim(int $taskUid): ?string
+            {
+                $token = parent::claim($taskUid);
+                ($this->takeover)($taskUid);
+                return $token;
+            }
+        };
+
+        try {
+            $this->buildAgentServiceWithMock([], null, $repository)->run($taskUid);
+            self::fail('The lost lease must surface');
+        } catch (LeaseLostException) {
+        }
+        self::assertSame([], $this->messageRepository->findByTask($taskUid));
+        self::assertSame(1, (int)$this->getTask($taskUid)['status'], 'The other run still holds the task');
+    }
+
+    public function testRunThatWasReclaimedDuringAToolCallDoesNotReportCompletion(): void
+    {
+        $taskUid = $this->createTask('Reclaimed run', 'Show the page tree');
+        $repository = new AgentTaskRepository($this->connectionPool);
+
+        $agentService = $this->buildAgentServiceWithMock([
+            function () use ($taskUid, $repository): array {
+                // agent:run resets the task to Pending; no run has claimed
+                // it yet when this run reaches its next iteration.
+                $this->ageLease($taskUid);
+                $repository->reclaimStaleInProgressTasks(300);
+                return [
+                    'role' => 'assistant',
+                    'content' => '',
+                    'tool_calls' => [[
+                        'id' => 'call_1',
+                        'type' => 'function',
+                        'function' => ['name' => 'GetPageTree', 'arguments' => '{}'],
+                    ]],
+                ];
+            },
+        ]);
+
+        $this->expectException(LeaseLostException::class);
+        $agentService->run($taskUid);
     }
 }

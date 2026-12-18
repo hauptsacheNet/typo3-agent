@@ -143,16 +143,28 @@ class AgentService implements LoggerAwareInterface
             $this->leaseToken = $leaseToken;
 
             // Tasks created in the List module or by an import only have a
-            // title and a prompt: build their conversation now, under the
-            // lease, so two processes cannot both do it.
+            // title and a prompt: build their conversation now. It is
+            // written in one transaction that first confirms this run's
+            // lease, so a failed build leaves no partial conversation, and
+            // a run that lost the task cannot add to its successor's.
             if ($this->messageRepository->findByTask($taskUid) === []) {
                 try {
-                    $this->persistInitialMessages(
-                        $taskUid,
-                        $pid,
-                        (string)($task['context_table'] ?? ''),
-                        (int)($task['context_uid'] ?? 0),
-                        (string)($task['prompt'] ?? ''),
+                    $this->connectionPool->getConnectionForTable('tx_agent_message')->transactional(
+                        function () use ($taskUid, $pid, $task): void {
+                            if (!$this->repository->confirmLease($taskUid, $this->leaseToken)) {
+                                throw new LeaseLostException(sprintf(
+                                    'Task #%d was taken over by another run before its conversation was created.',
+                                    $taskUid,
+                                ));
+                            }
+                            $this->persistInitialMessages(
+                                $taskUid,
+                                $pid,
+                                (string)($task['context_table'] ?? ''),
+                                (int)($task['context_uid'] ?? 0),
+                                (string)($task['prompt'] ?? ''),
+                            );
+                        },
                     );
                 } catch (\Throwable $e) {
                     $this->repository->saveResult($taskUid, 'Error: ' . $e->getMessage(), $this->leaseToken);
@@ -192,9 +204,17 @@ class AgentService implements LoggerAwareInterface
 
                 // Cooperative cancellation point. The cancel endpoint flips
                 // status from InProgress to Cancelled via TaskStateMachine;
-                // we see that on the next iteration and bail.
+                // we see that on the next iteration and bail. A task that
+                // was reclaimed, or claimed by another run meanwhile, is not
+                // this run's anymore: assertRunStillOwnsTask() reports that.
                 $current = $this->repository->findByUid($taskUid);
-                if ($current === false || (int)$current['status'] !== TaskStatus::InProgress->value) {
+                if ($current === false) {
+                    return [];
+                }
+                if ((int)$current['status'] !== TaskStatus::InProgress->value
+                    || (string)($current['lease_token'] ?? '') !== $this->leaseToken
+                ) {
+                    $this->assertRunStillOwnsTask($taskUid);
                     return $this->messageRepository->findByTask($taskUid);
                 }
 

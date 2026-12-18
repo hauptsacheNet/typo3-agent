@@ -17,7 +17,7 @@ A conversation is **one** `tx_agent_task` record plus an ordered list of
 | Column                          | Type         | Content |
 |---------------------------------|--------------|---------|
 | `title`                         | varchar      | First 80 characters of the prompt (or the first attachment's name) |
-| `prompt`                        | text         | The original user text from the "new chat" form. Input snapshot only: the agent never reads it back; the canonical copy is the first `user` message |
+| `prompt`                        | text         | The original user text from the "new chat" form, or the prompt of a task created in the List module or by an import. For chat tasks it is an input snapshot only, the canonical copy is the first `user` message. For a task without messages, `run()` builds the first `user` message from it |
 | `status`                        | int          | `TaskStatus`: `0` Pending, `1` InProgress, `2` Ended, `3` Failed, `4` Cancelled |
 | `result`                        | text         | Final assistant text, or `Error: …` (denormalized for the list view) |
 | `cruser_id`                     | int          | Backend user who owns the task. The agent always acts as this user |
@@ -94,7 +94,9 @@ Ended / Failed / Cancelled ──────────────►     │
   run cannot end or fail the run that took over, and a cancelled run does
   not write into the cancelled task. When its final transition is refused
   and the task is not cancelled, the run throws `LeaseLostException`, so the
-  chat and `agent:run` report an error instead of "done". A failed heartbeat
+  chat and `agent:run` report an error instead of "done". The cancellation
+  check at the start of each iteration does the same when the task is no
+  longer In Progress under this run's token. A failed heartbeat
   is only logged and does not abort the run. Because keepalives count, a
   stalled response could hold the lease forever; `LlmService::parseSseStream()`
   therefore aborts a stream 10 minutes (`$maxStreamSeconds`) after it started
@@ -396,10 +398,18 @@ isInitialProcessing := task.status == Pending
 - otherwise → `AgentService::run($taskUid, $message, $send, $attachments)`.
   The user message is appended first, then `claim()` and the loop run.
 
-The initial conversation is **built in `newAction`**
+For chat tasks the initial conversation is **built in `newAction`**
 (`AgentService::persistInitialMessages()` runs `GetPage`/`ReadTable` once
 and writes the result to `tx_agent_message`). Auto-start therefore never
 re-executes tools: `run()` only loads and replays.
+
+Tasks created in the List module or by an import have no messages. For
+them, `run()` calls `persistInitialMessages()` itself after `claim()`,
+which reads `tx_agent_task.prompt` and runs the context tools. It does so
+in one transaction that starts with `AgentTaskRepository::confirmLease()`:
+the lease update locks the task row until the commit, so a run that lost
+the task cannot add a conversation to its successor's, and a failed build
+leaves no partial conversation that a retry would take as complete.
 
 The `agent:run` CLI command uses the same entry point
 (`run($uid, null, $progress)`) for Pending tasks, without SSE.

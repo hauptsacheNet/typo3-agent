@@ -207,6 +207,22 @@ class AgentTaskRepository
     }
 
     /**
+     * Renew the lease and confirm that this claim still holds the task. Inside
+     * a transaction, the update keeps the task row locked until the commit,
+     * so the claim cannot be taken over before the caller's writes are
+     * committed. (The affected-row count is not used: MySQL reports 0 when
+     * the timestamp did not change.)
+     */
+    public function confirmLease(int $taskUid, string $leaseToken): bool
+    {
+        $this->refreshLease($taskUid, $leaseToken);
+        $task = $this->findByUid($taskUid);
+        return $task !== false
+            && (int)$task['status'] === TaskStatus::InProgress->value
+            && (string)$task['lease_token'] === $leaseToken;
+    }
+
+    /**
      * Lease-Akquise: atomar von jedem inaktiven Status nach InProgress.
      * CAS-Prädikat `status != InProgress` verhindert, dass zwei Prozesse
      * denselben Task gleichzeitig bearbeiten.
