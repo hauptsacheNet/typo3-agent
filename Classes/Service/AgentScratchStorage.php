@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Hn\Agent\Service;
 
-use Doctrine\DBAL\ParameterType;
 use TYPO3\CMS\Core\Core\Environment;
 use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\Resource\Enum\DuplicationBehavior;
@@ -115,11 +114,18 @@ class AgentScratchStorage
     public function isScratchStorageUid(int $storageUid): bool
     {
         // Called from AgentScratchStorageInitializer on every storage init —
-        // cache the lookup so we don't hit sys_file_storage per query.
+        // cache the lookup so we don't hit sys_file_storage per query. Only a
+        // found record is cached: createStorageRecord() initializes the other
+        // storages before the record exists, so a cached miss would hide the
+        // new storage for the rest of the request.
         if ($this->cachedStorageUid === null) {
-            $this->cachedStorageUid = $this->findStorageUid() ?? 0;
+            $uid = $this->findStorageUid();
+            if ($uid === null) {
+                return false;
+            }
+            $this->cachedStorageUid = $uid;
         }
-        return $this->cachedStorageUid > 0 && $this->cachedStorageUid === $storageUid;
+        return $this->cachedStorageUid === $storageUid;
     }
 
     /**
@@ -189,6 +195,13 @@ class AgentScratchStorage
     private function createStorageRecord(): int
     {
         $this->ensureBasePathExists();
+        // Let Core create its default fileadmin/ storage first. Core only does
+        // that while sys_file_storage is empty, so a fresh installation whose
+        // first storage lookup comes from us would otherwise never get one,
+        // and the scratch storage would end up as the only (and therefore the
+        // upload) storage.
+        $this->storageRepository->findAll();
+
         // Use `pathType=relative` so the storage survives release-based
         // deployments where the project root changes on every deploy — an
         // absolute path would keep pointing at the old release directory and
@@ -205,56 +218,42 @@ class AgentScratchStorage
             $basePath = $this->getAbsoluteBasePath();
             $pathType = 'absolute';
         }
-        $configuration = <<<XML
-<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
-<T3FlexForms>
-    <data>
-        <sheet index="sDEF">
-            <language index="lDEF">
-                <field index="basePath">
-                    <value index="vDEF">{$basePath}</value>
-                </field>
-                <field index="pathType">
-                    <value index="vDEF">{$pathType}</value>
-                </field>
-                <field index="caseSensitive">
-                    <value index="vDEF">1</value>
-                </field>
-            </language>
-        </sheet>
-    </data>
-</T3FlexForms>
-XML;
 
-        $now = time();
+        // createLocalStorage() creates a public storage with metadata
+        // extraction, and the update below restricts it. Both run in one
+        // transaction: other requests find the record by name and never
+        // correct its flags, so they must not see it before it is restricted,
+        // and a failed update must not leave a public record behind.
         $connection = $this->connectionPool->getConnectionForTable('sys_file_storage');
-        $connection->insert(
-            'sys_file_storage',
-            [
-                'pid' => 0,
-                'tstamp' => $now,
-                'crdate' => $now,
-                'name' => self::STORAGE_NAME,
-                'description' => 'Non-public storage for agent tool outputs (var/agent-scratch/).',
-                'driver' => 'Local',
-                'configuration' => $configuration,
-                'is_default' => 0,
-                // is_browsable MUST be 1 — ResourceStorage::checkFolderActionPermission()
-                // treats it as a storage capability and blocks *all* folder reads
-                // (hasFolderInFolder, getFolderInFolder, addFile) when it's 0,
-                // regardless of setEvaluatePermissions(). is_public=0 only stops
-                // FAL from generating public URLs; it does not block direct HTTP
-                // requests. Web access is denied by the folder's location
-                // (Composer) or its .htaccess (see class comment).
-                'is_browsable' => 1,
-                'is_public' => 0,
-                'is_writable' => 1,
-                'is_online' => 1,
-                'auto_extract_metadata' => 0,
-                'processingfolder' => '',
-            ],
-        );
-        return (int)$connection->lastInsertId();
+        $connection->beginTransaction();
+        try {
+            // createLocalStorage() also flushes the repository's storage cache,
+            // which findAll() above has just filled; without that, findByUid()
+            // would not see the new record in this request.
+            $uid = $this->storageRepository->createLocalStorage(
+                self::STORAGE_NAME,
+                $basePath,
+                $pathType,
+                'Non-public storage for agent tool outputs (var/agent-scratch/).',
+            );
+            // is_browsable stays 1: ResourceStorage::checkFolderActionPermission()
+            // treats it as a storage capability and blocks *all* folder reads
+            // (hasFolderInFolder, getFolderInFolder, addFile) when it's 0,
+            // regardless of setEvaluatePermissions(). is_public=0 only stops FAL
+            // from generating public URLs; it does not block direct HTTP requests.
+            // Web access is denied by the folder's location (Composer) or its
+            // .htaccess (see class comment).
+            $connection->update(
+                'sys_file_storage',
+                ['is_public' => 0, 'auto_extract_metadata' => 0],
+                ['uid' => $uid],
+            );
+            $connection->commit();
+        } catch (\Throwable $exception) {
+            $connection->rollBack();
+            throw $exception;
+        }
+        return $uid;
     }
 
     private function getAbsoluteBasePath(): string
