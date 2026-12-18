@@ -37,7 +37,12 @@ test.describe('Agent Image Lightbox', () => {
     // The zoom click must not have submitted the choice.
     await expect(agentModule.chat().getByText('You said:', { exact: false })).toHaveCount(0);
 
-    // Escape closes the modal — and still no choice submission.
+    // Escape closes the modal — and still no choice submission. TYPO3 13's
+    // Bootstrap modal takes the focus out of the module iframe only after its
+    // fade-in; an Escape before that goes to the iframe and is ignored.
+    await expect.poll(() => agentModule.page.evaluate(
+      () => document.activeElement?.closest('typo3-backend-modal') !== null,
+    )).toBe(true);
     await agentModule.page.keyboard.press('Escape');
     await expect(modalImg).toBeHidden();
     await shot('lightbox-closed');
