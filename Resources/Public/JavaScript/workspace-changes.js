@@ -37,7 +37,7 @@ function updateDrawerBadge() {
     return;
   }
   const rows = document.querySelectorAll(
-    "#workspace-contents typo3-workspaces-record-table tbody tr"
+    "#workspace-contents typo3-workspaces-record-table tbody tr[data-uid]"
   ).length;
   value.textContent = String(rows);
   wrapper.classList.toggle("hidden", rows === 0);

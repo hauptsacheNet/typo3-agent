@@ -62,8 +62,10 @@ function updateDrawerBadge(): void {
   if (!wrapper || !value) {
     return;
   }
+  // Only record rows carry data-uid; the table also has one group row per
+  // page path (e.g. "/Home/") above its records.
   const rows = document.querySelectorAll(
-    '#workspace-contents typo3-workspaces-record-table tbody tr',
+    '#workspace-contents typo3-workspaces-record-table tbody tr[data-uid]',
   ).length;
   value.textContent = String(rows);
   wrapper.classList.toggle('hidden', rows === 0);

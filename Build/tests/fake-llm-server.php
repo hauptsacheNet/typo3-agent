@@ -70,6 +70,14 @@ foreach ($messages as $index => $message) {
     }
 }
 
+// Whether the E2E-WRITE scenario's WriteTable call already ran.
+$e2eWriteDone = false;
+foreach ($messages as $index => $message) {
+    if ($index > $lastUserIndex && ($message['tool_call_id'] ?? '') === 'call_e2e_write') {
+        $e2eWriteDone = true;
+    }
+}
+
 // README screenshot scenarios (readme-screenshots.spec.ts) use natural
 // prompts because they are visible in the screenshots. Count the scenario's
 // own tool results after the prompt to know which step comes next.
@@ -176,6 +184,31 @@ if (str_contains($userText, 'Shorten the teaser texts on this page') && $readmeS
     $text = null;
 } elseif (str_contains($userText, 'E2E-TOOL')) {
     $text = 'FAKE-LLM-TOOL-DONE: I inspected the page with the GetPage tool.';
+} elseif (str_contains($userText, 'E2E-WRITE') && !$e2eWriteDone) {
+    // Creates a content element in the task's workspace, so the chat has a
+    // record in its "Workspace changes" drawer. Checks for its own tool
+    // result: the page context the agent loads up front is a tool result too.
+    $toolCalls = [[
+        'index' => 0,
+        'id' => 'call_e2e_write',
+        'type' => 'function',
+        'function' => [
+            'name' => 'WriteTable',
+            'arguments' => json_encode([
+                'action' => 'create',
+                'table' => 'tt_content',
+                'data' => [
+                    'pid' => 1,
+                    'CType' => 'text',
+                    'colPos' => 0,
+                    'header' => 'E2E workspace change',
+                ],
+            ], JSON_UNESCAPED_SLASHES),
+        ],
+    ]];
+    $text = null;
+} elseif (str_contains($userText, 'E2E-WRITE')) {
+    $text = 'FAKE-LLM-WRITE-DONE: I created a content element in your workspace.';
 } elseif (str_contains($userText, 'E2E-IMAGE-CHOICE-URL')) {
     // Emit an agent-choices block whose image options carry direct `url` refs
     // (mixed with one sys_file uid) → exercises the URL pass-through in the
