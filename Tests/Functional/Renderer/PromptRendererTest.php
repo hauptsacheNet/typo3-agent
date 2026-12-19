@@ -18,6 +18,7 @@ class PromptRendererTest extends FunctionalTestCase
 {
     protected array $coreExtensionsToLoad = [
         'workspaces',
+        'frontend',
     ];
 
     protected array $testExtensionsToLoad = [
@@ -90,5 +91,74 @@ class PromptRendererTest extends FunctionalTestCase
 
         self::assertTrue($this->renderer()->userHasWorkspace());
         self::assertStringContainsString('workspace-id="5"', $this->renderer()->renderHtml(1, 'Ask the agent'));
+    }
+
+    private function insertTask(int $pid, int $userId, string $title, int $tstamp, string $contextTable = '', int $contextUid = 0): void
+    {
+        GeneralUtility::makeInstance(ConnectionPool::class)->getConnectionForTable('tx_agent_task')
+            ->insert('tx_agent_task', [
+                'pid' => $pid,
+                'title' => $title,
+                'prompt' => $title,
+                'status' => 2,
+                'tstamp' => $tstamp,
+                'crdate' => $tstamp,
+                'cruser_id' => $userId,
+                'context_table' => $contextTable,
+                'context_uid' => $contextUid,
+            ]);
+    }
+
+    public function testRecentChatsNameTheContentElementTheyWereAbout(): void
+    {
+        GeneralUtility::makeInstance(ConnectionPool::class)->getConnectionForTable('tt_content')
+            ->insert('tt_content', ['uid' => 5, 'pid' => 2, 'header' => 'Teaser', 'CType' => 'text']);
+        $now = time();
+        $this->insertTask(2, self::EDITOR_UID, 'About the teaser', $now, 'tt_content', 5);
+        $this->insertTask(2, self::EDITOR_UID, 'About the page', $now - 10, 'pages', 2);
+        $this->insertTask(2, self::EDITOR_UID, 'About a deleted element', $now - 20, 'tt_content', 99);
+        $GLOBALS['BE_USER'] = $this->setUpBackendUser(self::EDITOR_UID);
+
+        $chats = $this->renderer()->recentChats();
+
+        self::assertSame(['Teaser', '', ''], array_column($chats, 'recordTitle'));
+        self::assertSame('Page Content', $chats[0]['recordType']);
+        self::assertSame(['About', 'About', 'About'], array_column($chats, 'pageTitle'));
+    }
+
+    public function testRecentChatsAreTheUsersOwnChatsOnAnyPageNewestFirst(): void
+    {
+        $now = time();
+        $this->insertTask(1, self::EDITOR_UID, 'Older chat on Home', $now - 20);
+        $this->insertTask(2, self::EDITOR_UID, 'Newer chat on About', $now - 10);
+        $this->insertTask(1, 1, 'Chat of the admin', $now);
+        $GLOBALS['BE_USER'] = $this->setUpBackendUser(self::EDITOR_UID);
+
+        $chats = $this->renderer()->recentChats();
+
+        self::assertSame(['Newer chat on About', 'Older chat on Home'], array_column($chats, 'title'));
+        self::assertSame(['About', 'Home'], array_column($chats, 'pageTitle'));
+        // Without a recorded origin the entry leads to the page module of the chat's page …
+        self::assertStringContainsString('/module/web/layout', $chats[0]['originUri']);
+        self::assertStringContainsString('id=2', $chats[0]['originUri']);
+        // … and the chat button opens the chat itself.
+        self::assertStringContainsString('/typo3-agent-tasks/show', $chats[0]['chatUri']);
+        self::assertStringContainsString('task=', $chats[0]['chatUri']);
+    }
+
+    public function testRecentChatsOfAnAdminAreAlsoOnlyTheirOwnAndCapped(): void
+    {
+        $now = time();
+        for ($i = 1; $i <= 22; $i++) {
+            $this->insertTask(1, 1, 'Chat ' . $i, $now - 100 + $i);
+        }
+        $this->insertTask(1, self::EDITOR_UID, 'Chat of the editor', $now);
+        $GLOBALS['BE_USER'] = $this->setUpBackendUser(1);
+
+        $chats = $this->renderer()->recentChats();
+
+        self::assertCount(PromptRenderer::MAX_RECENT_CHATS, $chats);
+        self::assertSame('Chat 22', $chats[0]['title']);
+        self::assertNotContains('Chat of the editor', array_column($chats, 'title'));
     }
 }

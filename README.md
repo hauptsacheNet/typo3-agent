@@ -382,6 +382,8 @@ Files in the public folder are not workspace-versioned (TYPO3 does not version f
 
 The extension does not delete files from the Agent Scratch storage. Delete old `user_*` and `task_*` folders there if the storage grows too large.
 
+The prompt for a new chat is also shown as a collapsible card on top of the page module, the record list and the record editor. Below the prompt, the card lists the user's own **recent chats** on any page (at most 20), each with its page and, if it was about a record such as a content element, that record's title; three at a time; **Show more** reveals three more, and the list itself can be collapsed. An entry leads back to where the chat was started — the page module, the record list or the record's edit form; the button next to it opens the chat itself.
+
 ### Attachments & Multimodal
 
 Files can be dragged onto the composer or picked via the file browser. The chat UI pre-flights each attachment against an allowlist and size cap so users see up-front whether a file will be embedded as content for the LLM or only referenced by metadata.

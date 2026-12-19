@@ -255,6 +255,69 @@ hn-agent-new-task[embedded] {
         border: 2px solid var(--hn-agent-accent);
     }
 
+    /* The user's recent chats below the composer (new-task-element.ts). */
+    .hn-agent-recent-chats {
+        margin-top: .75rem;
+    }
+
+    .hn-agent-recent-chats__toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: .375rem;
+        padding-left: 0;
+        padding-right: 0;
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .hn-agent-recent-chats__list {
+        margin-top: .25rem;
+    }
+
+    .hn-agent-recent-chats__item {
+        display: flex;
+        align-items: center;
+        gap: .75rem;
+    }
+
+    .hn-agent-recent-chats__origin {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-width: 0;
+        color: inherit;
+        text-decoration: none;
+    }
+
+    .hn-agent-recent-chats__origin::after {
+        /* The whole row leads to the origin; the chat button stays on top. */
+        content: "";
+        position: absolute;
+        inset: 0;
+    }
+
+    .hn-agent-recent-chats__chat {
+        position: relative;
+        z-index: 1;
+        flex-shrink: 0;
+    }
+
+    .hn-agent-recent-chats__title,
+    .hn-agent-recent-chats__meta {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .hn-agent-recent-chats__meta {
+        color: var(--typo3-text-color-variant);
+        font-size: .875em;
+    }
+
+    .hn-agent-recent-chats__more {
+        margin-top: .5rem;
+    }
+
     .task-form:focus-within {
         box-shadow: 0 0 0 .25rem color-mix(in srgb, var(--hn-agent-accent), transparent 75%);
     }
